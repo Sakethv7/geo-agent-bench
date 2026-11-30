@@ -87,3 +87,16 @@ geo-l.wanderingcodersv.dev {
 bot.wanderingcodersv.dev {
 	reverse_proxy 127.0.0.1:8000
 }
+
+# Clean-HTML ablation (ADR-031): legacy-l without visible chrome.
+
+clean-l.wanderingcodersv.dev {
+	reverse_proxy 127.0.0.1:8000
+}
+
+*.clean-l.wanderingcodersv.dev {
+	tls {
+		dns cloudflare {env.CF_API_TOKEN}
+	}
+	reverse_proxy 127.0.0.1:8000
+}

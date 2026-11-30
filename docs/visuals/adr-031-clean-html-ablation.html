@@ -1,0 +1,128 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Clean-HTML ablation flow</title>
+<style>
+  :root {
+    --bg: #ffffff; --text: #111827; --line: #4b5563;
+    --grey-fill: #e5e7eb; --grey-stroke: #6b7280;
+    --blue-fill: #cfe3ff; --blue-stroke: #1d4ed8;
+    --red-fill: #fecaca; --red-stroke: #b91c1c;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --bg: #111827; --text: #f3f4f6; --line: #9ca3af;
+      --grey-fill: #374151; --grey-stroke: #9ca3af;
+      --blue-fill: #1e3a8a; --blue-stroke: #93c5fd;
+      --red-fill: #7f1d1d; --red-stroke: #fca5a5;
+    }
+  }
+  :root[data-theme="dark"] {
+    --bg: #111827; --text: #f3f4f6; --line: #9ca3af;
+    --grey-fill: #374151; --grey-stroke: #9ca3af;
+    --blue-fill: #1e3a8a; --blue-stroke: #93c5fd;
+    --red-fill: #7f1d1d; --red-stroke: #fca5a5;
+  }
+  body { margin: 0; padding: 12px 16px; background: var(--bg); color: var(--text);
+         font: 14px/1.4 system-ui, sans-serif; }
+  h1 { font-size: 16px; margin: 0 0 4px; }
+  p { margin: 0 0 8px; max-width: 820px; }
+  svg { width: 100%; max-width: 760px; height: auto; max-height: calc(100vh - 120px); display: block; }
+  .grey { fill: var(--grey-fill); stroke: var(--grey-stroke); stroke-width: 1.5; }
+  .blue { fill: var(--blue-fill); stroke: var(--blue-stroke); stroke-width: 1.5; }
+  .red  { fill: var(--red-fill);  stroke: var(--red-stroke);  stroke-width: 1.5; }
+  text { fill: var(--text); font: 12px system-ui, sans-serif; text-anchor: middle; dominant-baseline: central; }
+  .lbl { font-size: 11px; }
+  .edge { stroke: var(--line); stroke-width: 1.5; fill: none; marker-end: url(#arr); }
+  #arr path { fill: var(--line); }
+  .key { display: flex; gap: 16px; flex-wrap: wrap; margin-top: 6px; font-size: 12px; }
+  .key span::before { content: ""; display: inline-block; width: 12px; height: 12px; margin-right: 6px;
+                      vertical-align: -2px; border: 1.5px solid; }
+  .k-grey::before { background: var(--grey-fill); border-color: var(--grey-stroke); }
+  .k-blue::before { background: var(--blue-fill); border-color: var(--blue-stroke); }
+  .k-red::before  { background: var(--red-fill);  border-color: var(--red-stroke); }
+</style>
+</head>
+<body>
+<h1>One run in the clean-HTML ablation (ADR-031)</h1>
+<p>Read from the top. Diamonds are questions. The new variant <b>clean-l</b> is the legacy-l page without the cookie banner, menu and footer. The adapter now saves the text that the fetch tool returns, so we can see which part of a page costs tokens. Stage 2 runs only if the stage 1 probe supports the idea and you approve it.</p>
+<div class="key"><span class="k-grey">exists today</span><span class="k-blue">new or changed</span><span class="k-red">failure path</span></div>
+<svg viewBox="0 0 840 760" role="img" aria-label="Clean-HTML ablation run flow">
+  <defs>
+    <marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M0,0 L10,5 L0,10 z"/>
+    </marker>
+  </defs>
+
+  <!-- 1 build check -->
+  <polygon class="blue" points="420,14 540,44 420,74 300,44"/>
+  <text x="420" y="44">Do clean-l build checks pass?</text>
+  <rect class="red" x="600" y="22" width="220" height="44" rx="4"/>
+  <text x="710" y="37">Site refuses to start.</text><text x="710" y="52">Fix the build first</text>
+  <path class="edge" d="M540,44 H598"/><text class="lbl" x="568" y="34">no</text>
+
+  <!-- 2 runner -->
+  <rect class="grey" x="300" y="96" width="240" height="40" rx="4"/>
+  <text x="420" y="116">Runner picks a fresh run host</text>
+  <path class="edge" d="M420,74 V94"/><text class="lbl" x="434" y="84">yes</text>
+
+  <!-- 3 variant -->
+  <polygon class="blue" points="420,156 540,186 420,216 300,186"/>
+  <text x="420" y="186">Which variant?</text>
+  <path class="edge" d="M420,136 V154"/>
+
+  <rect class="grey" x="40" y="240" width="250" height="48" rx="4"/>
+  <text x="165" y="255">legacy-l: full banner, menu, footer</text><text x="165" y="271">geo-l: markdown for a verified agent</text>
+  <rect class="blue" x="550" y="240" width="250" height="48" rx="4"/>
+  <text x="675" y="255">clean-l: same HTML and scripts,</text><text x="675" y="271">no banner, menu or footer</text>
+  <path class="edge" d="M300,186 H165 V238"/><text class="lbl" x="232" y="176">legacy-l or geo-l</text>
+  <path class="edge" d="M540,186 H675 V238"/><text class="lbl" x="606" y="176">clean-l</text>
+
+  <!-- 4 fetch tool -->
+  <rect class="grey" x="300" y="318" width="240" height="40" rx="4"/>
+  <text x="420" y="338">Fetch tool turns the page into text</text>
+  <path class="edge" d="M165,288 V338 H298"/>
+  <path class="edge" d="M675,288 V338 H542"/>
+
+  <!-- 5 error? -->
+  <polygon class="blue" points="420,380 540,410 420,440 300,410"/>
+  <text x="420" y="410">Is the result an error?</text>
+  <path class="edge" d="M420,358 V378"/>
+  <rect class="red" x="20" y="388" width="240" height="44" rx="4"/>
+  <text x="140" y="403">Record the error code, save no text.</text><text x="140" y="418">The run goes on</text>
+  <path class="edge" d="M300,410 H262"/><text class="lbl" x="281" y="400">yes</text>
+
+  <!-- 6 save -->
+  <rect class="blue" x="300" y="466" width="240" height="40" rx="4"/>
+  <text x="420" y="486">Save the text, record its chars</text>
+  <path class="edge" d="M420,440 V464"/><text class="lbl" x="432" y="452">no</text>
+
+  <!-- 7 save failed? -->
+  <polygon class="blue" points="420,528 540,558 420,588 300,558"/>
+  <text x="420" y="558">Did the save fail?</text>
+  <path class="edge" d="M420,506 V526"/>
+  <rect class="red" x="600" y="536" width="220" height="44" rx="4"/>
+  <text x="710" y="551">Stop the batch. A rerun resumes</text><text x="710" y="566">at the first unfinished run</text>
+  <path class="edge" d="M540,558 H598"/><text class="lbl" x="568" y="548">yes</text>
+
+  <!-- 8 log and score -->
+  <rect class="grey" x="300" y="614" width="240" height="40" rx="4"/>
+  <text x="420" y="634">Log, match by token, score answer</text>
+  <path class="edge" d="M420,588 V612"/><text class="lbl" x="432" y="600">no</text>
+  <path class="edge" d="M140,432 V634 H298"/>
+
+  <!-- 9 stage gate -->
+  <polygon class="blue" points="420,676 560,706 420,736 280,706"/>
+  <text x="420" y="698">Stage 1 holds and</text><text x="420" y="713">you approve stage 2?</text>
+  <path class="edge" d="M420,654 V674"/>
+  <rect class="red" x="20" y="684" width="240" height="44" rx="4"/>
+  <text x="140" y="699">Stop. Finding 4 stays a hypothesis.</text><text x="140" y="714">Write a new design if needed</text>
+  <path class="edge" d="M280,706 H262"/><text class="lbl" x="271" y="694">no</text>
+  <rect class="blue" x="580" y="680" width="250" height="52" rx="4"/>
+  <text x="705" y="696">Stage 2: 4 tasks, 3 variants, 3 runs.</text><text x="705" y="714">Report with Wilson intervals</text>
+  <path class="edge" d="M560,706 H578"/><text class="lbl" x="569" y="694">yes</text>
+</svg>
+</body>
+</html>

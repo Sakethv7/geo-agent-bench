@@ -1,0 +1,18 @@
+# ADR-031 stage 2: multi-page tasks on the large site. 4 tasks, 3 variants, 3 runs each, Claude with Anthropic's fetch tool. 36 runs.
+# Approved by the user on 2026-11-24 after the stage 1 result. Run with --tasks tasks/tasks_large.yaml and a new runs file.
+plan_id: clean-tasks
+domain: wanderingcodersv.dev
+scheme: https
+host_mode: per_run
+variants: [legacy-l, clean-l, geo-l]
+agent_names: [claude]
+tasks: [tl01, tl05, tl06, tl07]
+reps: 3
+order_seed: 20261124
+quiet_gap_seconds: 35
+budget: {max_requests: 60, max_seconds: 600}
+pull_cmd: "gcloud compute scp $GEOBENCH_VM:/srv/geobench/runs/requests.jsonl runs/requests.jsonl --zone=us-central1-c --quiet"   # no shell: split on spaces
+agents:
+  claude:
+    kind: claude
+    model: claude-sonnet-5-5

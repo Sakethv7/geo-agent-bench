@@ -89,6 +89,7 @@ class AgentResult:
     api_tokens: dict | None
     retries: int
     claimed_fetches: list[str] = field(default_factory=list)  # URLs the agent says it fetched
+    fetch_results: list[dict] | None = None  # Claude fetch tool only: n, url, chars, error, text (ADR-031)
 
 
 class AgentError(Exception):
@@ -96,6 +97,28 @@ class AgentError(Exception):
 
 
 CONTEXT_OVERFLOW = "context_overflow"
+
+
+def fetch_results(content: list, start: int) -> list[dict]:
+    """One entry per web_fetch call in a response, in order, numbered from start + 1 (api.md, ADR-031 section 3).
+    The text sits at block.content.content.source.data. An error block carries error_code. A call with no result block gets missing_result."""
+    by_id = {b.tool_use_id: b for b in content if b.type == "web_fetch_tool_result"}
+    entries = []
+    for block in content:
+        if block.type != "server_tool_use" or block.name != "web_fetch":
+            continue
+        entry = {"n": start + len(entries) + 1, "url": block.input.get("url", ""), "chars": None, "error": None, "text": None}
+        result = by_id.get(block.id)
+        if result is None:
+            entry["error"] = "missing_result"
+        elif result.content.type == "web_fetch_tool_result_error":
+            entry["error"] = result.content.error_code
+        else:
+            source = result.content.content.source
+            text = source.data if source.type == "text" else ""
+            entry |= {"chars": len(text), "text": text}
+        entries.append(entry)
+    return entries
 
 
 class BudgetExceeded(AgentError):
@@ -457,6 +480,7 @@ def claude_agent(cfg: dict, client: anthropic.Anthropic | None = None) -> Agent:
     def run(question: str, start_url: str, seed: int | None, budget: Budget) -> AgentResult:
         messages = [{"role": "user", "content": PROMPT.format(start_url=start_url, question=question)}]
         tools = [{"type": "web_fetch_20260209", "name": "web_fetch", "max_uses": budget.max_requests}]
+        results: list[dict] = []
         deadline = time.monotonic() + budget.max_seconds
         fetched: list[str] = []
         tokens = {"in": 0, "out": 0}
@@ -475,12 +499,13 @@ def claude_agent(cfg: dict, client: anthropic.Anthropic | None = None) -> Agent:
             tokens["in"] += response.usage.input_tokens
             tokens["out"] += response.usage.output_tokens
             fetched += [b.input.get("url", "") for b in response.content if b.type == "server_tool_use" and b.name == "web_fetch"]
+            results += fetch_results(response.content, len(results))
             if response.stop_reason == "pause_turn":
                 messages.append({"role": "assistant", "content": response.content})
                 continue
             if response.stop_reason == "refusal":
                 raise _refusal(response)
-            return AgentResult("".join(b.text for b in response.content if b.type == "text"), tokens, 0, fetched)
+            return AgentResult("".join(b.text for b in response.content if b.type == "text"), tokens, 0, fetched, results)
 
     return run
 

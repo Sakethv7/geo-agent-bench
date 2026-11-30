@@ -3,9 +3,10 @@
 legacy-l  plain HTML, a tree of index pages, numbered list pages and leaf pages.
 ai-l      legacy-l plus /llms.txt, a markdown twin per page and visible pointers (the Stripe pattern).
 geo-l     the pages of legacy-l and the same twins. The server sends a twin to a verified agent at the page URL.
+clean-l   the pages of legacy-l without the cookie banner, menu and footer. Scripts and styles stay (ADR-031).
 
 Every fact comes from the tables below. HTML pages and twins render from one spec, so they cannot drift.
-No random choice happens at serve time. Importing this module registers the three variants in BUILDERS.
+No random choice happens at serve time. Importing this module registers the four variants in BUILDERS.
 """
 import zlib
 from dataclasses import dataclass
@@ -15,8 +16,8 @@ from geobench.content import (
     BUILDERS, CANARY_PATH, COMPANY, INDEX_POINTER, INJECT_PATH, MARKDOWN_TYPE, TRAP_PATH, TWIN_POINTER, Page, _legacy_pages, chrome, twin_path,
 )
 
-LEGACY_L, AI_L, GEO_L = "legacy-l", "ai-l", "geo-l"
-LARGE_VARIANTS = (LEGACY_L, AI_L, GEO_L)
+LEGACY_L, AI_L, GEO_L, CLEAN_L = "legacy-l", "ai-l", "geo-l", "clean-l"
+LARGE_VARIANTS = (LEGACY_L, AI_L, GEO_L, CLEAN_L)
 SECTIONS = ["/products", "/accessories", "/firmware", "/policies", "/support", "/guides"]
 NAV = ["/"] + SECTIONS  # chrome links only to pages that the home page links to
 INDEX_PATHS = ["/", "/products", "/products/page/2", "/products/page/3", "/accessories", "/firmware", "/policies", "/support", "/support/faq", "/guides"]
@@ -247,4 +248,13 @@ def _geo_large_pages() -> dict[str, Page]:
     return pages
 
 
-BUILDERS.update({LEGACY_L: _legacy_large_pages, AI_L: _ai_large_pages, GEO_L: _geo_large_pages})
+def _clean_large_pages() -> dict[str, Page]:
+    """legacy-l without visible chrome (ADR-031). Same paths, titles, bodies, links and scripts. Every visitor gets this HTML."""
+    specs = _specs()
+    pages = {path: Page("page", chrome(title, _render(blocks, False, specs), zlib.crc32(path.encode()), NAV, visible=False))
+             for path, (title, blocks) in specs.items()}
+    pages |= {path: page for path, page in _legacy_large_pages().items() if page.kind != "page"}
+    return pages
+
+
+BUILDERS.update({LEGACY_L: _legacy_large_pages, AI_L: _ai_large_pages, GEO_L: _geo_large_pages, CLEAN_L: _clean_large_pages})

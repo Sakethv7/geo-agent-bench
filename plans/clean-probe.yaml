@@ -1,0 +1,18 @@
+# ADR-031 stage 1: one-page fetch probe. 6 pages, 3 variants, 2 runs each, Claude with Anthropic's fetch tool. 36 runs.
+# Run with --tasks tasks/tasks_probe.yaml and a new runs file. Stop after this plan and inspect runs/fetch_text/clean-probe/.
+plan_id: clean-probe
+domain: wanderingcodersv.dev
+scheme: https
+host_mode: per_run
+variants: [legacy-l, clean-l, geo-l]
+agent_names: [claude]
+tasks: [tp01, tp02, tp03, tp04, tp05, tp06]
+reps: 2
+order_seed: 20261123
+quiet_gap_seconds: 35
+budget: {max_requests: 5, max_seconds: 120}
+pull_cmd: "gcloud compute scp $GEOBENCH_VM:/srv/geobench/runs/requests.jsonl runs/requests.jsonl --zone=us-central1-c --quiet"   # no shell: split on spaces
+agents:
+  claude:
+    kind: claude
+    model: claude-sonnet-5-5

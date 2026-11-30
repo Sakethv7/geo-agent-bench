@@ -244,8 +244,9 @@ Steps 3 to 6 stay the same. The test site now also writes `run_token` on each lo
 1. The parser copies the new log lines from the VM.
 2. It applies the clock offset from the runner.
 3. For each request with a `run_token`:
-   1. If a run record has that token, assign the request to that run. If the time is outside the run window, assign it anyway and add the flag `outside_window` to the run.
-   2. If no run record has that token, mark the request `unassigned` and list it. The parser voids no run.
+   1. If a run record has that token and the server logged the request before the run's `start`, it is a runner pre-check. Keep it in `before_start` and count it for no run (amended 2026-11-24, ADR-031).
+   2. Otherwise, if a run record has that token, assign the request to that run. If the time is outside the run window, assign it anyway and add the flag `outside_window` to the run.
+   3. If no run record has that token, mark the request `unassigned` and list it. The parser voids no run.
 4. For each request without a `run_token`, use the rules of section 3 as before, including the `invalid_late_request` rule. These rules apply only to runs without a token. A run with a token never takes a tokenless request (amended 2026-11-03). In a `per_run` batch, every tokenless request is `unassigned`. These are scanners and crawlers on the bare variant host.
 
 ## Failure matrix additions
@@ -259,6 +260,7 @@ Steps 3 to 6 stay the same. The test site now also writes `run_token` on each lo
 | Token already used | Runner checks `runs.jsonl` and the batch | Make another token. After 5 tries, stop the batch. |
 | Request with an unknown token | Parser | `unassigned`, listed. The parser voids no run. |
 | Request with a known token outside the window | Parser | Assigned to the run. Flag `outside_window`. |
+| Request with a known token before the run start (runner pre-check) | Parser | Kept in `before_start`. Counted for no run. |
 | Vendor refuses the request (safety classifier) | Adapter: `stop_reason` is `refusal` | Run state `error`, message `refusal: <category>`. No retry. Counted and reported on its own. |
 | Agent never fetches | Zero log lines with the run's token | Run kept. Flag `no_fetch`, as before. With the cache gone, a `no_fetch` is a real signal, not a cache hit. |
 
@@ -629,3 +631,64 @@ Caption: Two prompts make two time windows. A page in window 1 that does not app
 **States.** `ok` (requests seen), `no_fetch` (call worked, zero requests), `error` (API failure). `no_fetch` is a result, not an error.
 
 **Failure.** The API call does not retry. A retry would add a second window and spoil the cache test. A rate limit or a refusal ends the probe with `error` and the message.
+
+
+# Addendum: the clean-HTML ablation flow (ADR-031, added 2026-11-23)
+
+Status: approved 2026-11-23. Stage 1 is built. Stage 2 needs a separate approval.
+
+## Visual Level
+
+```mermaid
+flowchart TD
+    A[Runner picks a run host on clean-l, legacy-l or geo-l]:::ext
+    P{Does the task carry a start_path?}:::new
+    U[Start URL is the run host plus start_path]:::new
+    H[Start URL is the run host home page]:::ext
+    F[Agent fetches pages with Claude's tool]:::ext
+    E{Is a fetch result an error?}:::new
+    X[Record the error code, save no text]:::bad
+    S[Save the text and record its char count]:::new
+    W{Did the write to runs/fetch_text fail?}:::new
+    Z[Stop the batch. Do not spend more calls]:::bad
+    R[Score the answer, write the run record]:::ext
+    A --> P
+    P -- yes --> U --> F
+    P -- no --> H --> F
+    F --> E
+    E -- yes --> X --> R
+    E -- no --> S --> W
+    W -- yes --> Z
+    W -- no --> R
+```
+
+Caption: A probe task starts on one page and not on the home page. Each fetch result is saved as text, or recorded as an error. A failed write stops the batch, because a run without its fetched text cannot answer the question of this ADR. Blue steps are new. Grey steps exist today. Red steps are failure paths.
+
+## Steps of one probe run
+
+1. The runner loads `tasks_probe.yaml`. Each task has `kind: probe` and a `start_path`.
+2. The runner makes the run host `<token>.<variant>.<domain>` as before (ADR-009). The start URL is the run host plus `start_path`.
+3. The Claude adapter sends the question. The question names the full start URL, so the fetch tool may fetch it.
+4. For each `web_fetch` result block in each response, the adapter writes the text to `runs/fetch_text/<plan_id>/<run_id>/<n>.txt`, where `n` counts from 1 in the order of the blocks. It adds `{url, chars, error}` to `fetch_results`.
+5. The agent answers with the main heading. The scorer checks it against the page title, with exact match as for every task.
+6. The parser matches log requests by token, as before. The metrics add `fetched_chars` and `chars_per_fetch`.
+
+## Stage gates
+
+1. Stage 1 runs `plans/clean-probe.yaml` (36 calls), then stops. No plan runs stage 2 by itself.
+2. I build a table of `chars_per_fetch` per page and variant, check hypotheses 1 to 3 of ADR-031, and show you the saved text of one page per variant.
+3. Stage 2 (`plans/clean-tasks.yaml`, 36 calls) runs only after you approve it in chat.
+
+## Failure matrix
+
+| Failure | Behavior |
+|---|---|
+| A fetch result is an error (for example the tool refuses a URL) | Record the error code and `chars: 0`. Save no file. The run continues. |
+| The adapter cannot write the text file | Raise. The runner stops the batch. Finished runs stay in the runs file. Rerunning the same command resumes at the first unfinished run id. |
+| The response has no `web_fetch` result block for a fetch the model asked for | Record `{url, chars: null, error: "missing_result"}`. The report counts these. |
+| The probe agent fetches more than one page | Allowed. The extra fetches are in `fetch_results` and the log. The report uses the first fetch for the per-page table and flags the run. |
+| A `clean-l` page differs from `legacy-l` in more than chrome | A build test fails, so the site refuses to start. |
+
+## Open questions (ADR-031 flow)
+
+1. The field path of the text inside a `web_fetch` result block. I confirm it at build time.

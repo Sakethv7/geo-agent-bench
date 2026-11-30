@@ -158,7 +158,7 @@ def response(stop, blocks, tin=100, tout=20):
     return SimpleNamespace(stop_reason=stop, content=blocks, usage=SimpleNamespace(input_tokens=tin, output_tokens=tout))
 
 
-FETCH = SimpleNamespace(type="server_tool_use", name="web_fetch", input={"url": "https://legacy.example.test/products"})
+FETCH = SimpleNamespace(type="server_tool_use", id="srvtoolu_1", name="web_fetch", input={"url": "https://legacy.example.test/products"})
 TEXT = SimpleNamespace(type="text", text="ANSWER: 85 C")
 
 

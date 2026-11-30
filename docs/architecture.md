@@ -804,3 +804,62 @@ Caption: The probe reuses the runner, the per-run host and the site log. Only th
 
 1. The code does not yet hold an `openai` entry in the identity reference. I check OpenAI's file URLs at build time.
 2. The top status line of this file is stale, as noted in the Phase E open questions. I did not change it.
+
+
+# Addendum: the clean-HTML ablation (ADR-031, added 2026-11-23)
+
+Status: approved 2026-11-23. Stage 1 is built. Stage 2 needs a separate approval.
+
+## Visual Level
+
+```mermaid
+flowchart TD
+    T[One fact table in content_large.py]:::ext
+    L[legacy-l: page with banner, menu, footer, scripts]:::ext
+    C[clean-l: same page, no banner, menu or footer]:::new
+    G[geo-l: markdown for a verified agent]:::ext
+    F[Claude's fetch tool turns each response into text]:::ext
+    S[Adapter saves the returned text per fetch]:::new
+    R[Report: fetched_chars, chars_per_fetch, tokens, Wilson intervals]:::new
+    T --> L --> F
+    T --> C --> F
+    T --> G --> F
+    F --> S --> R
+    classDef new fill:#cfe3ff,stroke:#1d4ed8,color:#111
+    classDef ext fill:#e5e7eb,stroke:#6b7280,color:#111
+```
+
+Caption: One more variant reads the same fact table. The adapter now saves what the fetch tool returned, so the report can show text size per fetch beside tokens. Blue boxes are new. Grey boxes exist today.
+
+**Complexity tier: single-process tool plus one small VM. It does not change.** The change adds one variant, one record field and two measures. It adds no service.
+
+**Why this part exists.** Finding 4 has a number and no tested cause. The site owner needs the cause, not the number. "Serve markdown to agents" and "remove menus and footers" cost very different amounts of work. The ablation keeps the facts, the links and the invisible scripts, and removes only the visible chrome. If tokens fall to the `geo-l` level, the chrome was the cost.
+
+**How the three variants decompose the saving.** Read the token gap in two steps. `legacy-l` minus `clean-l` is the cost of visible chrome. `clean-l` minus `geo-l` is the cost of HTML against markdown, after the chrome is gone. The two steps add up to the full gap of finding 4. The page bytes tell a different story: `clean-l` keeps its scripts, so it sends about 79% of the `legacy-l` bytes. If its tokens still fall, origin bytes and model tokens are separate costs.
+
+**What changes and what does not**
+
+| Part | Change |
+|---|---|
+| Variants `legacy-l`, `ai-l`, `geo-l` and the small ones | None. |
+| New variant `clean-l` | `legacy-l` pages without banner, menu and footer. Scripts and styles stay. |
+| Claude adapter | Saves each fetch result's text and records `fetch_results`. |
+| Measures | New: `fetched_chars`, `chars_per_fetch`. |
+| Intervals | Wilson for yes-or-no measures in new reports. Bootstrap stays for the rest. |
+| Tasks | New file `tasks/tasks_probe.yaml` with 6 one-page tasks. `tasks_large.yaml` is unchanged. |
+| Hosts | `clean-l` and `*.clean-l`, one wildcard certificate. |
+
+**What this does not measure.** Search visibility, as before (see the README stage table). Other fetch tools. The cost of invisible chrome on its own.
+
+## Result of stage 2 (2026-11-24)
+
+On 4 tasks, 3 runs per cell, `clean-l` used 42k input tokens per run, `geo-l` 40k and `legacy-l` 101k. For Claude's fetch tool, visible page chrome explains the token saving of finding 4. Markdown adds little. `legacy-l` runs also fetched about twice as many pages. Details and limits are in ADR-031, "Observed in stage 2".
+
+## Parser change found in stage 1 (2026-11-24)
+
+The parser now ignores a token request that the server logged before the run's start. Only the runner sends such a request: it checks the run host before it records the start. Before this change, those checks counted as agent traffic in Phases B, C and E. Old reports stay as they are. Rebuilt reports are in `reports/<plan>-precheck-fix/`. ADR-031 lists every number that changed. The largest change: in Phase E, `geo-l` sent about 300 times fewer bytes than `legacy-l`, not about 9 times fewer, and `ai-l` read `llms.txt` in 3 of 8 runs, not 8 of 8.
+
+## Open questions (ADR-031)
+
+1. The open questions of ADR-031 apply here.
+2. **Code against docs.** `metrics.py` uses a bootstrap interval for every measure. Earlier docs (ADR-028 open question 5) already named the Wilson interval as a planned fix. This addendum makes that plan concrete for new reports only.
