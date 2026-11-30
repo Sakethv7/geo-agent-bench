@@ -1,7 +1,9 @@
 """Match logged requests to runs.
 
 A request with a run token belongs to the run that has that token, at any time. If its time is
-outside the run window, the run gets the flag outside_window. A token that is in no run record
+outside the run window, the run gets the flag outside_window. A request with a token that the
+server logged before the run's start is the runner's own pre-check of the run host: it is kept in
+before_start and is not counted for the run. A token that is in no run record
 leaves the request unassigned and voids no run.
 
 A request without a token belongs to a run that has no token (shared mode) when its time is inside
@@ -30,6 +32,7 @@ class Assignment:
     unassigned: list[dict] = field(default_factory=list)
     invalid_runs: set[str] = field(default_factory=set)
     outside_window: set[str] = field(default_factory=set)
+    before_start: list[dict] = field(default_factory=list)  # runner pre-checks: token requests logged before start
 
 
 def load_jsonl(path: Path) -> list[dict]:
@@ -75,6 +78,9 @@ def assign_requests(runs: list[dict], requests: list[dict]) -> Assignment:
             owner = by_token.get(token)
             if owner is None or owner["variant"] != request["variant"]:
                 result.unassigned.append(request)
+                continue
+            if parse_ts(request["ts"]) < parse_ts(owner["start"]):
+                result.before_start.append(request)
                 continue
             result.by_run[owner["run_id"]].append(request)
             low, high = _window(owner)

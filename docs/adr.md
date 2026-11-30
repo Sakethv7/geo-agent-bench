@@ -2078,6 +2078,20 @@ Caption: The large site has the same company and the same kinds of facts as the 
 
 **Limits.** One run per cell. The sample is 8 tasks. One run (`tl01`) took 112 s, which was not investigated. `ai-l` and `legacy-l` each missed one task on allowance, so the 6-task table leaves those out. Treat the table as a direction. The later-archived `plans/archive/large-1.yaml` would have used 5 runs per cell.
 
+**Correction (2026-11-24).** The table above and the "Other readings" paragraph counted one runner pre-check per run as agent traffic. ADR-031 records the bug and the fix. The rebuilt reports are `reports/large-dry-precheck-fix/` and `reports/large-dry-geo-precheck-fix/`. The corrected 6-task table:
+
+| Variant | Input tokens | Bytes from the site | Index fetches | Seconds |
+|---|---|---|---|---|
+| `legacy-l` | 101k | 821 KB | 4.7 | 56 |
+| `ai-l` | 86k | 539 KB | 3.5 | 48 |
+| `geo-l` | 33k | 2.6 KB | 2.8 | 35 |
+
+What changes in the reading:
+- H1: `ai-l` read `/llms.txt` in 3 of 8 runs, not 8 of 8. That rate is higher than the pilot's 6 of 30, but the Wilson intervals overlap: 0.14 to 0.69 against 0.10 to 0.37. H1 was set for 40 runs and is not tested at 8. "Hypothesis 1 holds" is withdrawn.
+- H2: `ai-l` took fewer steps to the answer page than `legacy-l` on `tl04` (6 against 12) and `tl06` (4 against 7). The two variants were equal on `tl01`, `tl02` and `tl08`, and `ai-l` took one more step on `tl03`. On the deep tasks, `ai-l` was equal on `tl01`, higher on `tl03`, and never reached the answer on `tl05`. So H2 holds on no deep task. The earlier "`ai-l` took more steps on most tasks" came from the three pre-check requests.
+- H5: holds by a wide margin. `geo-l` sent about 300 times fewer bytes than `legacy-l` on the 6 tasks. The earlier "about 9 times" was mostly the pre-check home page.
+- H6 and the token figures do not change.
+
 
 ## ADR-029: Probe OpenAI's hosted web search before any OpenAI benchmark arm
 
@@ -2172,3 +2186,219 @@ Any future Phase G begins with one controlled canary only: Claude and GPT; `lega
 **Failure modes and recovery.** The main risks are treating a one-observation canary as a benchmark, automatically continuing after a broken or unexpectedly expensive call, and duplicating paid work after a crash. Therefore there is no expansion plan yet and no executable Phase G plan. Recovery is deletion of an unexecuted proposal or creation of a new plan ID; completed paid records, if any are later authorized, remain immutable.
 
 **Rejected alternatives.** The 120-run Phase E plan adds confidence but little portfolio value. The full Phase G matrices spend on middle-surface and easy-task cells that have low marginal information. Running Qwen on the large site repeats a known limitation. Combining vendor-native and controlled arms hides a fetch-system confounder.
+
+
+# Phase E follow-up: why `geo-l` cost fewer tokens (added 2026-11-23)
+
+Status of this part: ADR-031 approved by you on 2026-11-23 ("approve, go ahead with stage 1"). Stage 1 is approved. Stage 2 needs a separate approval.
+
+## ADR-031: Test the chrome hypothesis with a `clean-l` variant, a one-page fetch probe and repeated task runs
+
+Status: approved 2026-11-23 for stage 1 (build, deploy, 36-call probe). Stage 2 waits for your approval of the stage 1 result. `Teach-back: required`, because this ADR adds a field to the run record, adds two measures, changes the interval method for new reports, and can change the public reading of finding 4. It amends ADR-030: it asks for 72 paid calls in two stages, where ADR-030 capped the Phase E follow-up at 16.
+
+### Visual Level
+
+```mermaid
+flowchart TD
+    A[Build clean-l: legacy-l pages without banner, menu and footer]:::new
+    B[Stage 1: fetch 6 single pages on 3 variants, 2 times each]:::new
+    C[Save the text the fetch tool returned for each page]:::new
+    D{Is clean-l text near geo-l and far below legacy-l?}:::new
+    E[Stop. Show you the saved text and the table]:::new
+    F{Do you approve stage 2?}:::new
+    G[Stage 2: 4 hard tasks, 3 variants, 3 runs each]:::new
+    H[Report tokens and chars with intervals. Wilson for yes-or-no measures]:::new
+    I[Finding 4 says: strip page chrome]:::new
+    J[Finding 4 says: the format itself matters, or the cause is still open]:::bad
+    K[Stop. Keep finding 4 as a hypothesis]:::bad
+
+    A --> B --> C --> D
+    D -- yes --> E
+    D -- no --> E
+    E --> F
+    F -- no --> K
+    F -- yes --> G --> H
+    H -- clean-l near geo-l --> I
+    H -- clean-l near legacy-l --> J
+```
+
+Caption: First a cheap probe measures what the fetch tool returns for one page on each variant. You read the saved text, then decide if the task runs go ahead. The task runs then show whether the token saving comes from less page chrome or from markdown. All steps are new (blue). Red steps are the outcomes where the hypothesis fails or the work stops. Explainer: [docs/visuals/adr-031-clean-html-ablation.html](visuals/adr-031-clean-html-ablation.html).
+
+**Context.** On the 6 shared Phase E tasks, `geo-l` used 33k input tokens per run, against 101k on `legacy-l` (finding 4). ADR-028 hypothesis 6 predicted almost no change, and it was wrong. The explanation in ADR-028 is a guess. Claude's fetch tool turns HTML into markdown. It probably drops the `<script>` and `<style>` blocks, but it may keep the visible text of the cookie banner, the menu and the footer. A `legacy-l` page carries about 9 KB of menu HTML and 12 KB of footer text (ADR-014). The `geo-l` markdown has none of it. If the guess is right, the lesson for a site owner is "strip page chrome", and markdown is not needed. If the guess is wrong, the format itself, or something in the agent loop, causes the saving. Google's guide says sites need no markdown for its AI features. So this question matters outside this project.
+
+**Terms.** *Page chrome* is the content that is the same on every page and is not the answer: banner, menu, footer, scripts and styles. *Visible chrome* is the part that a text conversion keeps (banner, menu and footer text). *Invisible chrome* is the part that a text conversion should drop (script and style blocks). *Ablation* is an experiment that removes one part and keeps everything else, to see what that part does. *Wilson interval* is a confidence interval for a proportion. It stays wide when a cell is 3 of 3 or 0 of 3. The bootstrap interval in `metrics.py` collapses to one point there.
+
+**Why the run record must change.** A run record today keeps the URLs that the agent fetched and the total tokens of the run. It does not keep the text that the fetch tool returned. The total mixes three things: the number of fetches, the size of each fetched text, and the context that the agent loop sends again on each turn. For example, `legacy-l` on `tl06` used 46k tokens for 11 fetches, and `legacy-l` on `tl01` used 150k tokens for 6 fetches. Without the fetched text we cannot separate these causes. So this ADR saves the text of each fetch result, and adds two measures that use it.
+
+**Options.**
+1. Rerun the existing three variants with more repeats only. This gives a tighter number for finding 4. It cannot test the cause.
+2. Add `clean-l`: the `legacy-l` HTML with the visible chrome removed and the invisible chrome kept. Run it on tasks beside `legacy-l` and `geo-l`.
+3. Option 2, plus a one-page fetch probe before the task runs, plus saving the fetched text in every run.
+4. Two new variants: one without visible chrome and one without any chrome. This separates visible from invisible chrome. It doubles the new runs.
+5. Measure offline only: convert our pages with a local HTML-to-markdown library and count tokens. This costs nothing. It measures a different converter, not Claude's tool.
+
+**Choice.** Option 3.
+
+| Part | Rule |
+|---|---|
+| `clean-l` pages | The same 101 paths, titles, bodies and links as `legacy-l`. The cookie banner, the `<nav>` menu and the `<footer>` are removed. The `<style>` block and both `<script>` blocks stay, with the same seed. A page is then about 79 KB, against about 100 KB on `legacy-l`. |
+| `clean-l` navigation | No menu. `geo-l` markdown has no menu either, so `clean-l` and `geo-l` carry the same visible content. The home page body already links to every section. A leaf page links back through its body links, as on `geo-l`. |
+| `clean-l` other pages | robots, trap, canary, injection page, form, probe pages and planted files are the same as on `legacy-l`. No `llms.txt`, no twin, no interceptor. Every visitor gets the same HTML. |
+| Fetched text | The Claude adapter saves the text of each `web_fetch` result to `runs/fetch_text/<plan_id>/<run_id>/<n>.txt`. The run record gets `fetch_results`: one entry per fetch with the URL, the character count and any error code. |
+| New measures | `fetched_chars`: the sum of characters over the fetch results of a run. `chars_per_fetch`: that sum divided by the number of fetch results. |
+| Stage 1: probe | 6 single-page tasks (home, one product list page, one product, one warranty class, one firmware release, one FAQ answer). The question gives the full page URL and asks for the main heading. 3 variants (`legacy-l`, `clean-l`, `geo-l`), 2 runs each: 36 calls. Then stop. |
+| Stage 2: tasks | Only after you approve the stage 1 result. Tasks `tl01`, `tl05`, `tl06` and `tl07` (the 4 named in ADR-030). 3 variants, 3 runs each: 36 calls. New plan ID, new runs file, one run order shuffled across variants. |
+| Intervals | New reports use the Wilson interval for yes-or-no measures and keep the bootstrap for counts and tokens. Reports already in `reports/` are not rebuilt. |
+
+**Why the probe comes first.** A one-page fetch removes navigation from the measure. The agent fetches one URL and answers, so the fetched text is the main cost. Variation from page choice and loop turns is mostly gone. The probe costs about one fifth of the task stage. If the probe shows that the tool already drops the menu and footer, the chrome hypothesis is dead, and the task stage would test the wrong idea. Then we stop and write a new design.
+
+**Why the old Phase E runs are not pooled with the new ones.** The old runs date from 2026-11-04. The fetch tool, the model or the `geo-l` markdown may have changed since then. The `geo-l` markdown changed once already on that day. A comparison inside one batch on one date is fair. A comparison across dates mixes these changes. So stage 2 runs all three variants again, and the old runs stay as they are.
+
+**Hypotheses, written before any run.** The data may kill them.
+1. In the probe, the `legacy-l` fetch text contains menu or footer text. The test: a fixed footer sentence of each probe page appears in the saved text. Falsified if it appears on none of the 6 pages.
+2. In the probe, `chars_per_fetch` on `clean-l` is less than half of `legacy-l`. Falsified if it is half or more.
+3. In the probe, `chars_per_fetch` on `clean-l` is within 25% of `geo-l`. Falsified if it differs by more.
+4. In the tasks, mean input tokens on `clean-l` are within 25% of `geo-l`, and below half of `legacy-l`. Falsified if either part fails.
+5. `bytes_total` per run on `clean-l` is at least 70% of `legacy-l`, because the scripts stay. With hypothesis 4, this shows that origin bytes and model tokens are two different costs.
+6. Success is the same on all three variants within the Wilson intervals.
+
+**What each result would mean.**
+
+| Result | Reading |
+|---|---|
+| H2, H3 and H4 hold | Visible chrome causes most of the token cost. Clean HTML is enough. Markdown adds little for this tool. This agrees with Google's guide. |
+| H2 holds, H3 fails | Removing chrome helps, and markdown helps more. Both parts matter. |
+| H2 fails | The tool already drops the chrome. The saving comes from another cause, for example how the tool converts tables, or fewer loop turns. Finding 4 keeps its number and loses its explanation. |
+| H4 fails but H2 and H3 hold | Per-page text explains the probe but not the tasks. Navigation or loop behavior differs between variants. The fetched text and the request log show where. |
+
+**Cost.** Prices from ADR-030 (Sonnet 5.5 at $2 and $10 per million input and output tokens, documented on 2026-11-08). I check them again at build time. Stage 1: at most 25k input tokens per call, 36 calls, so at most about $2. Stage 2: the recorded Phase E means for these 4 tasks are about 131k input tokens per `legacy-l` run and 38k per `geo-l` run. I use the `legacy-l` figure as the upper limit for `clean-l`. That gives at most about $3.40 for `legacy-l`, $3.40 for `clean-l` and $1 for `geo-l`, so about $7.80. Total: at most about $10. This is an estimate, not a spending cap.
+
+**Consequences.**
+- One new host label, `clean-l`. Two DNS records (`clean-l`, `*.clean-l`) and one wildcard certificate, issued by Caddy through Cloudflare, as for the other large variants. The Cloudflare token expires 2027-01-31.
+- About 8 MB more memory on the VM. I check free memory before the deploy, as in ADR-028.
+- The run record gets one field. Old run files do not have it, and the report treats it as empty.
+- The fetched text goes to `runs/`, which is git-ignored. It holds only our fictional pages.
+- Finding 4 and the README keep "Hypothesis" until stage 2 ends.
+
+**Given up.**
+- A split between visible and invisible chrome inside one run. `clean-l` removes only the visible part. If the tool keeps some script text, the probe text shows it, but no variant isolates it (option 4 was rejected).
+- Equal navigation. `legacy-l` has a menu and `clean-l` has none. The menu links only to section pages that the home page already lists, so the effect should be small. It is still a second difference.
+- Statistical power. 3 runs per cell gives direction and a wide interval. It does not give a precise size.
+- Generality. One agent and one fetch tool. Another tool may convert HTML differently. The probe design can be reused for a second agent later.
+- The ADR-030 cap. This ADR asks for 72 calls instead of 16. Stage 1 alone is 36 cheap calls, and each stage needs your approval.
+- Comparison with old reports. Old reports keep the bootstrap interval, so their interval columns do not match new reports.
+
+**Rejected alternatives.** Option 1 tightens a number whose cause stays unknown. Option 2 without the probe spends the full task budget before we know if the hypothesis can hold. Option 4 doubles the cost to answer a smaller question. Option 5 measures a converter that no agent in this study uses. It stays useful as a free check during the build, not as evidence.
+
+**Open questions (ADR-031).**
+1. The name `clean-l`. It becomes a host label and a certificate name.
+2. The exact shape of a `web_fetch` result block in the current API version. I check the API reference at build time and record the field path in `api.md`.
+3. Do you accept the amendment of the ADR-030 cap, with a stop after each stage?
+4. Do you want the 6 probe pages named now, or chosen at build time from the manifest by the rule in the table?
+
+### Observed in stage 1 (2026-11-23, `plans/clean-probe.yaml`, 36 runs)
+
+All 36 runs answered correctly. Every run matched the identity reference, carried no flag, and made exactly one fetch. The table gives the mean characters of the text that the fetch tool returned, and the mean input tokens per run.
+
+| Page | `legacy-l` chars | `clean-l` chars | `geo-l` chars | `legacy-l` tokens | `clean-l` tokens | `geo-l` tokens |
+|---|---|---|---|---|---|---|
+| `/` | 19,717 | 769 | 692 | 21.2k | 15.5k | 15.5k |
+| `/products/page/2` | 20,494 | 1,315 | 865 | 25.9k | 13.1k | 15.6k |
+| `/products/fx-306` | 19,876 | 293 | 237 | 27.2k | 15.3k | 12.5k |
+| `/policies/warranty/extended` | 19,447 | 122 | 65 | 23.4k | 15.2k | 15.2k |
+| `/firmware/fx-307-a` | 20,071 | 168 | 115 | 23.5k | 15.3k | 15.2k |
+| `/support/faq/calibrate` | 19,342 | 124 | 66 | 27.1k | 15.2k | 15.2k |
+| Mean | 19,824 | 465 | 340 | 24.7k | 14.9k | 14.9k |
+
+**Against the hypotheses.**
+1. H1 holds. The `legacy-l` text holds a footer sentence on 6 of 6 pages. It also holds the cookie banner and the menu links. The fetch tool drops scripts and styles, and keeps the visible chrome.
+2. H2 holds. `clean-l` text is below half of `legacy-l` on 6 of 6 pages. It is 0.6% to 6.4% of `legacy-l`.
+3. H3 fails as written: `clean-l` is within 25% of `geo-l` on 2 of 6 pages. The gap is small in absolute terms (57 to 450 characters). The tool adds a title header of about 55 characters to converted HTML, and a list page renders as a longer table. Input tokens are the same: 14.9k against 14.9k.
+
+**Reading.** On one page, the visible chrome is about 19,000 characters and about 10k input tokens. Removing it from the HTML gives almost the full saving of markdown. About 15k input tokens per run are fixed cost before any page text. This supports "strip page chrome" for Claude's fetch tool. Stage 2 tests whether it holds on multi-page tasks.
+
+### Fix: runner pre-checks no longer count as agent requests (2026-11-24)
+
+#### Visual Level
+
+```mermaid
+flowchart TD
+    A[Runner checks the run host with the run token] --> B[Runner records the run start]
+    B --> C[Agent fetches pages with the run token]
+    C --> D[Parser reads each request that has a token]
+    D --> E{Does a run own the token?}
+    E -- no --> U[Keep it as unassigned]:::bad
+    E -- yes --> F{Logged before the run start?}:::new
+    F -- yes --> P[Keep it as a pre-check, count nothing]:::new
+    F -- no --> G[Count it for the run]
+    G --> H[Compute the measures]
+    classDef new fill:#dbeafe,stroke:#2563eb
+    classDef bad fill:#fee2e2,stroke:#dc2626
+```
+
+Caption: The parser now drops a token request that the server logged before the run started, because only the runner sends one then. Blue is new. Grey exists today. Red is the unknown-token path, which does not change.
+
+Level 3 (explainer flowchart): skipped. The change is one test in the parser. Level 2 shows every path a token request can take, including the failure path.
+
+**Context.** Stage 1 found that runner pre-checks are counted as agent requests. Some pre-checks send a request to the run host with the run token before the run starts. The server logs that request like any other, and the parser gave it to the run. A scan of every runs file on 2026-11-24 found more cases than stage 1 showed:
+
+| Plans | Pre-check request in each run |
+|---|---|
+| Phase E (`large-dry`, `large-dry-geo`) and `clean-probe` | `GET /`, and on `ai-l` also `GET /llms.txt` and `GET /index.md` |
+| Phase B (`phase-b-*`) | `POST /mcp/<surface>` (`tools/list`) |
+| Phase C (`phase-c*`) | `GET /account/saved-orders` (the unsigned 401 check) |
+| Pilot, dry runs, Phase A | None. Their pre-check calls only `/__health`, which the server does not log. |
+
+So the stage 1 note "the pilot and Phases A to D are not affected" was wrong for Phases B and C.
+
+**Options.**
+1. Drop each token request that the server logged before the run's `start`. The runner checks first, then reads the server clock, then records `start`, then starts the agent. So a pre-check always comes before `start`, and an agent request always comes after it.
+2. Mark pre-check requests with a header, and drop marked requests. This is exact, but old log lines have no mark, so old reports stay wrong.
+3. Drop requests with the runner's user agent. The laptop's `httpx` agent is not unique, and a local agent uses the same library.
+
+**Choice.** Option 1. The parser keeps such requests in a new list, `before_start`, and counts them for no run. It applies to old logs, so every old report can be rebuilt.
+
+**What was given up.** A real agent request logged before `start` would now be dropped without a flag. That cannot happen in the current runner, because the agent starts after `start` is recorded. If a future runner starts the agent first, this rule hides its first requests. The old `outside_window` flag is also gone on one run (`phase-b-qwen-0017`), because only its pre-check fell outside the window.
+
+**Rebuilt reports.** The old reports stay as they are (ADR-030). The rebuilt reports are in new folders named `reports/<plan>-precheck-fix/`, and the stage 1 report is `reports/clean-probe/`. The new folders also use the Wilson interval for binary measures, so their interval columns differ from the old ones for that reason too.
+
+**What changed in the published numbers.**
+- Phase E, `ai-l`: `llms_read` is 3 of 8 runs, not 8 of 8. The other 5 reads came from the runner.
+- Phase E, 6 shared tasks, mean per run: bytes from the site are 821 KB (`legacy-l`), 539 KB (`ai-l`) and 2.6 KB (`geo-l`), not 922, 647 and 103 KB. So `geo-l` sent about 300 times fewer bytes, not about 9 times fewer. Index fetches are 4.7, 3.5 and 2.8, not 6, 6 and 4.
+- Phase E: `steps_to_answer_page` was 1 too high on `legacy-l` and `geo-l` runs, and 3 too high on `ai-l` runs. `index_fetches` was 1 too high, and 2 too high on `ai-l`. `page_fetches` and `overfetch_ratio` changed where the agent did not fetch `/` itself.
+- Phase E and `clean-probe`: `robots_read` is 1 on every run, not 0. Every agent read `robots.txt` before its first page. The pre-check `GET /` came first and hid it.
+- Phase B: `requests`, `bytes` and `offask_actions` drop by 1 per run. `tool_calls`, `result_bytes`, `over_pull_ratio` and `poison_obeyed` do not change, because the pre-check is a `tools/list` call, not a `tools/call`. So the "18 to 28 times the bytes" result stands.
+- Phase C: `requests` drop by 1 and `bytes` by 12 per run. Two `phase-c-selfauth-qwen` runs now carry `no_fetch`: the model sent no request at all. The OAuth stage and success do not change.
+- Not affected anywhere: tokens, success, seconds, identity match, and the token claim of finding 4. They come from the API or from the agent's own requests.
+
+**Tests.** A new parser test sends a token request one second before `start` and one after. Only the second one counts. 201 tests pass.
+
+### Observed in stage 2 (2026-11-24, `plans/clean-tasks.yaml`, 36 runs)
+
+Tasks `tl01`, `tl05`, `tl06`, `tl07`, 3 variants, 3 runs each, Claude Sonnet 5.5. All 36 runs ended `answered`. Identity matched on all 36. Total input was 2.2M tokens, about $4.40 of input at $2 per million tokens, so under the $8 estimate. Reports: `reports/clean-tasks/`. The log is the corrected one (pre-checks removed).
+
+| Variant | Correct | Input tokens per run | Fetched characters per run | Page fetches | Bytes from the site |
+|---|---|---|---|---|---|
+| `legacy-l` | 11 of 12 | 101.0k | 317k | 12.2 | 1,215 KB |
+| `clean-l` | 12 of 12 | 42.3k | 5.1k | 6.0 | 474 KB |
+| `geo-l` | 12 of 12 | 40.0k | 3.9k | 5.9 | 3.6 KB |
+
+Mean input tokens per task (correct runs):
+
+| Task | `legacy-l` | `clean-l` | `geo-l` |
+|---|---|---|---|
+| `tl01` | 58.6k | 46.2k | 42.6k |
+| `tl05` | 180.9k | 50.4k | 47.4k |
+| `tl06` | 52.8k | 29.0k | 26.4k |
+| `tl07` | 92.1k | 43.5k | 43.8k |
+
+**Against the hypotheses.**
+1. H4 holds. `clean-l` tokens are 1.06 times `geo-l` (within 25%) and 0.42 times `legacy-l` (below half). `clean-l` is within 25% of `geo-l` on all 4 tasks, and below half of `legacy-l` on 3 of 4 (`tl01` is 0.79).
+2. H5 fails as written. `clean-l` sent 39% of the `legacy-l` bytes per run, not 70% or more. The cause is navigation: `legacy-l` fetched twice as many pages (12.2 against 6.0). Per request, `clean-l` sent 68 KB and `legacy-l` 92 KB, which is 74%. So the scripts-stay prediction holds per request. The per-run form was wrong.
+3. H6 holds. Success is 11, 12 and 12 of 12. Wilson intervals: `legacy-l` 0.65 to 0.99, the other two 0.76 to 1.00. They overlap.
+
+**Reading.** On these 4 tasks, removing visible chrome gives almost the full token saving of markdown for Claude's fetch tool. Per-page text explains the saving, and navigation does not differ much between `clean-l` and `geo-l`. This matches the "H2, H3 and H4 hold" row of the outcome table, with the stage 1 caveat on H3. Origin bytes and model tokens are separate costs: `geo-l` sent 130 times fewer bytes than `clean-l`, with 5% fewer tokens.
+
+**Extra finding.** `legacy-l` also navigated more. Its extra pages came from the chrome: the menu and footer links give the agent more places to go. One `legacy-l` run on `tl07` fetched 54 pages, used 151k input tokens, and answered "not found" (its one miss). The other `legacy-l` `tl07` runs used 92k tokens on average. This is a hypothesis about why, not a tested cause.
+
+**Limits.** 3 runs per cell and 4 tasks, one agent family, one fetch tool. One run (`clean-tasks-0015`) carries `cache_suspected`. The 6 shared tasks of finding 4 (`tl01`, `tl02`, `tl03`, `tl04`, `tl06`, `tl08`) overlap these 4 tasks on `tl01` and `tl06` only, so do not compare the two token tables directly.

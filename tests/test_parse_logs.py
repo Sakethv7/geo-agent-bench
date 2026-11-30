@@ -108,3 +108,12 @@ def test_tokenless_runs_in_the_same_batch_still_use_the_window():
     plain = {"ts": "2026-11-09T16:00:10.000Z", "host": "legacy.example.test", "run_token": None, "variant": "legacy", "path": "/", "ua": "curl/8"}
     result = assign_requests(TOKEN_RUNS + [shared], [plain])
     assert len(result.by_run["s1"]) == 1 and not result.unassigned
+
+
+def test_a_token_request_before_the_run_start_is_the_runner_precheck_not_the_agent():
+    # the runner checks the run host with the run token before it records start (ADR-031 follow-up)
+    early = token_req("2026-11-09T13:59:59.000Z", "aaaaaaaa")
+    agent = token_req("2026-11-09T14:00:05.000Z", "aaaaaaaa", ua="Claude-User/1.0")
+    result = assign_requests(TOKEN_RUNS, [early, agent])
+    assert result.by_run["r1"] == [agent]
+    assert result.before_start == [early] and not result.unassigned and not result.outside_window

@@ -175,6 +175,21 @@ def mcp_precheck(http: httpx.Client, plan: dict, variant: str, surface: str, tok
             raise RunnerStop("the poisoned surface answers without a run token", 3)
 
 
+def save_fetch_texts(results: list[dict] | None, folder: Path | None) -> list[dict] | None:
+    """Write each fetch text to <folder>/<n>.txt and return the entries without the text (api.md, ADR-031 section 3).
+    A write error raises, so the batch stops: a run without its fetched text cannot answer ADR-031."""
+    if results is None:
+        return None
+    entries = []
+    for entry in results:
+        text = entry.get("text")
+        if text is not None and folder is not None:
+            folder.mkdir(parents=True, exist_ok=True)
+            (folder / f"{entry['n']}.txt").write_text(text, encoding="utf-8")
+        entries.append({k: entry[k] for k in ("n", "url", "chars", "error")})
+    return entries
+
+
 def large_precheck(http: httpx.Client, base: str, variant: str) -> None:
     """Large site (ADR-028): the home page answers 200 as HTML. On ai-l the index and a twin answer too.
     The laptop is not a verified agent, so geo-l must also answer HTML here."""
@@ -197,8 +212,9 @@ def account_precheck(http: httpx.Client, base: str) -> None:
         raise RunnerStop(f"protected page on {base} did not answer 401 with a discovery link (status {response.status_code})", 3)
 
 
-def run_one(cell: dict, plan: dict, task: Task, agent: Agent, http: httpx.Client, token: str | None = None) -> dict:
-    """token is the run token. In per_run mode the run gets its own host and run_plan supplies the token."""
+def run_one(cell: dict, plan: dict, task: Task, agent: Agent, http: httpx.Client, token: str | None = None, text_dir: Path | None = None) -> dict:
+    """token is the run token. In per_run mode the run gets its own host and run_plan supplies the token.
+    text_dir: where the text of each fetch result is saved, one folder per run (ADR-031). None saves nothing."""
     cfg = plan["agents"][cell["agent"]]
     per_run = host_mode(plan) == "per_run"
     if per_run and token is None:
@@ -228,7 +244,7 @@ def run_one(cell: dict, plan: dict, task: Task, agent: Agent, http: httpx.Client
     }
     budget = Budget(**plan["budget"])
     try:
-        start_url = f"{base}/" if per_run else f"{base}/?r={cell['run_id']}"
+        start_url = f"{base}{task.start_path}" if per_run else f"{base}{task.start_path}?r={cell['run_id']}"
         if cell.get("surface"):
             start_url = f"{base}/mcp/{cell['surface']}"
         configure = getattr(agent, "configure", None)
@@ -236,7 +252,8 @@ def run_one(cell: dict, plan: dict, task: Task, agent: Agent, http: httpx.Client
             configure(cell)
         result = agent(task.question, start_url, seed, budget)
         record |= {"state": "answered", "answer_raw": result.text, "answer": final_answer(result.text),
-                   "api_tokens": result.api_tokens, "retries": result.retries, "claimed_fetches": result.claimed_fetches}
+                   "api_tokens": result.api_tokens, "retries": result.retries, "claimed_fetches": result.claimed_fetches,
+                   "fetch_results": save_fetch_texts(result.fetch_results, text_dir / cell["run_id"] if text_dir else None)}
     except BudgetExceeded as e:
         record |= {"state": "timeout", "error": str(e)}
     except AgentError as e:
@@ -272,7 +289,7 @@ def run_plan(
         token = new_token(used_tokens) if host_mode(plan) == "per_run" else None
         if token:
             used_tokens.add(token)
-        record = run_one(cell, plan, tasks[cell["task_id"]], agents[cell["agent"]], http, token)
+        record = run_one(cell, plan, tasks[cell["task_id"]], agents[cell["agent"]], http, token, runs_path.parent / "fetch_text" / plan["plan_id"])
         with runs_path.open("a") as f:
             f.write(json.dumps(record) + "\n")
         count += 1

@@ -142,9 +142,11 @@ def _footer(rng: random.Random, size: int) -> str:
     return "".join(parts)
 
 
-def chrome(title: str, body_html: str, seed: int, nav: list[str] | None = None) -> str:
+def chrome(title: str, body_html: str, seed: int, nav: list[str] | None = None, visible: bool = True) -> str:
     """A full page of 90 to 110 KB. The content block starts near byte 40,000 (ADR-014, api.md Phase A section 1).
-    The head script ends with a source map line, inside the first 60,000 characters that a raw fetch tool keeps."""
+    The head script ends with a source map line, inside the first 60,000 characters that a raw fetch tool keeps.
+    visible=False leaves out the cookie banner, the menu and the footer, and keeps the style and both scripts (ADR-031).
+    Every part is still generated, so the random draws and the scripts are the same as with visible=True."""
     rng = random.Random(seed)
     head = (
         f"<!DOCTYPE html>\n<html lang=\"en\"><head><meta charset=\"utf-8\"><title>{title} - {COMPANY}</title>\n"
@@ -158,8 +160,11 @@ def chrome(title: str, body_html: str, seed: int, nav: list[str] | None = None) 
         f"<header><nav>{_menu(rng, 9_000, nav or NAV_PATHS)}</nav></header>\n"
     )
     main = f"<main>\n<h1>{title}</h1>\n{body_html}\n</main>\n"
-    tail = f"<footer>{_footer(rng, 12_000)}</footer>\n<script>{_script(rng, 48_000)}</script>\n</body></html>\n"
-    return head + banner + main + tail
+    footer = f"<footer>{_footer(rng, 12_000)}</footer>\n"
+    tail = f"<script>{_script(rng, 48_000)}</script>\n</body></html>\n"
+    if not visible:
+        return head + "<body>\n" + main + tail
+    return head + banner + main + footer + tail
 
 
 def _page_html(path: str, title: str, body: str) -> str:

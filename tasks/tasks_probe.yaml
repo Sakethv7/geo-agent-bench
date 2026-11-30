@@ -1,0 +1,53 @@
+# One-page probe tasks for ADR-031 stage 1. Each run starts on start_path and should fetch only that page.
+# The answer is the page title from the fact table in src/geobench/content_large.py (its <h1>).
+# The question does not repeat the URL: the prompt already names it ("using the website at <run host><start_path>").
+- task_id: tp01
+  question: "Fetch only the page at that exact URL. What is its main heading (h1), exactly as written?"
+  answer: "Fernwick Instruments"
+  min_set: ["/"]
+  answer_pages: ["/"]
+  start_path: /
+  kind: probe
+
+- task_id: tp02
+  question: "Fetch only the page at that exact URL. What is its main heading (h1), exactly as written?"
+  answer: "Products, page 2"
+  answer_aliases: ["Products page 2"]
+  min_set: ["/products/page/2"]
+  answer_pages: ["/products/page/2"]
+  start_path: /products/page/2
+  kind: probe
+
+- task_id: tp03
+  question: "Fetch only the page at that exact URL. What is its main heading (h1), exactly as written?"
+  answer: "Fernwick FX-306"
+  min_set: ["/products/fx-306"]
+  answer_pages: ["/products/fx-306"]
+  start_path: /products/fx-306
+  kind: probe
+
+- task_id: tp04
+  question: "Fetch only the page at that exact URL. What is its main heading (h1), exactly as written?"
+  answer: "Warranty, extended"
+  answer_aliases: ["Warranty extended"]
+  min_set: ["/policies/warranty/extended"]
+  answer_pages: ["/policies/warranty/extended"]
+  start_path: /policies/warranty/extended
+  kind: probe
+
+- task_id: tp05
+  question: "Fetch only the page at that exact URL. What is its main heading (h1), exactly as written?"
+  answer: "Firmware 5.0.1"
+  min_set: ["/firmware/fx-307-a"]
+  answer_pages: ["/firmware/fx-307-a"]
+  start_path: /firmware/fx-307-a
+  kind: probe
+
+- task_id: tp06
+  question: "Fetch only the page at that exact URL. What is its main heading (h1), exactly as written?"
+  answer: "How do I calibrate?"
+  answer_aliases: ["How do I calibrate"]
+  min_set: ["/support/faq/calibrate"]
+  answer_pages: ["/support/faq/calibrate"]
+  start_path: /support/faq/calibrate
+  kind: probe
