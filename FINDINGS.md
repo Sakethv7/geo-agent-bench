@@ -10,7 +10,7 @@ Seven findings from the benchmark, each with its evidence and its limit. The num
 
 **4. Serving markdown at the same URL to a verified agent cut tokens by about two thirds.** Take the 6 tasks that all three variants solved. Mean input tokens were 101k for plain HTML and 86k with `llms.txt` and markdown copies. They were 33k with the interceptor. I predicted the tokens would barely change, and I was wrong. My explanation is that the tool keeps menus and footers when it converts HTML, but I did not test it. Limit: one run per cell, one agent.
 
-**5. A valid sign-in does not prove who is asking.** A spoofer that copied Claude's name and held a valid OAuth token read the protected page. Signed requests (Web Bot Auth) separated signed from spoofed agents. Copying a user agent name is common: one address sent 397 secret-file probes under Claude's name. Limit: my own signer and verifier, checked against Cloudflare's independent one.
+**5. A valid sign-in does not prove who is asking.** A spoofed agent used my own test bot's name, signed with an unknown key and held a valid OAuth token. It read the protected page. Signed requests (Web Bot Auth) separated signed from spoofed agents. Copying a user agent name is common: one address sent 397 secret-file probes under Claude's name. Limit: my own signer and verifier, checked against Cloudflare's independent one.
 
 **6. A small local model needed a better harness, not a better model.** Qwen3-8B scored 0 of 12 with plain fetch tools. It scored 12 of 12 with deterministic navigation and a bounded context. The same model failed the OAuth task 0 of 3 because it never followed the link in the 401 reply. Limit: one model, one quantization.
 
