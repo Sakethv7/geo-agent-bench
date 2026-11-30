@@ -1,0 +1,56 @@
+# From search to agents: can AI find your business, read its site, and act with permission?
+
+**Part 1 of 2. Draft, not published.** This article is for business owners and AI engineers. It describes what a business can do today, what my test site showed, and what remains unknown.
+
+If someone asks an AI tool about your business, three things have to happen. The tool must **find** a source, **read** the relevant facts, and, if it needs private information or an action, **get permission**. A page that an agent can read is not necessarily a page that search will find or cite. That distinction is the main lesson of this project so far.
+
+```text
+Normal search:     crawler indexes page -> person finds a link -> person reads
+AI answer search:  crawler/index or live retrieval -> AI reads sources -> AI answers, perhaps citing them
+Agentic task:      agent searches or receives a URL -> tool visits site -> agent may browse or act
+```
+
+These paths overlap. They also put different visitors in a site's logs: search crawlers, live fetch tools, and browsers acting for a person. One rule for all of them is unlikely to work.
+
+## 1. Can AI find your information?
+
+**My result: not yet.** I gave the AI tools the test site's address. Those visits cannot show whether an AI search product would discover, rank, or cite the site. The project's own search tests started with pages already in our index, so they cannot answer that question either. A separate public-page pilot is under way, and it has no search result yet. No search effect from GEO or an interceptor has been established here.
+
+For a business, the first practical step is to make useful public pages available to the systems that might find them. Google's [current guidance](https://developers.google.com/search/docs/fundamentals/ai-optimization-guide) says its AI search features use its Search index: pages need to be indexed and eligible to appear in Google Search with a snippet. It also says a site must be [included in Search generative AI features in Search Console](https://support.google.com/webmasters/answer/16908024). Check that your site is included. It recommends clear technical structure and useful, original content. It also says Google Search does not use `llms.txt`, special AI markup, or Markdown to improve visibility. That is a statement about **Google Search**, not every AI product.
+
+Other products distinguish search access from training. [OpenAI describes](https://developers.openai.com/api/docs/bots) `OAI-SearchBot` as its search crawler, `GPTBot` as its training crawler, and `ChatGPT-User` as a user-initiated fetcher. [Anthropic distinguishes](https://support.claude.com/en/articles/8896518-does-anthropic-crawl-data-from-the-web-and-how-can-site-owners-block-the-crawler) `Claude-SearchBot`, `ClaudeBot`, and `Claude-User` for different purposes. A business can check its `robots.txt`, firewall, and server logs against the access it intends to allow. Allowing a bot makes access possible; it does not guarantee that a page will be selected or cited.
+
+This is where **generative engine optimization (GEO)** enters the discussion: changes intended to make a business more visible in AI answers. Clear titles and question-matching content may be sensible, but the measured effect depends on the product and the search stage. A [study of AI citations](https://arxiv.org/abs/2610.15033) found associations between question-matching page text and citations within a site. I read only its summary. My reading is that these associations do not show that a change to your business page will cause more citations. The public-page pilot asks a narrower causal question. Until it reports, I would not sell an interceptor, Markdown copy, or `llms.txt` as a proven way to get picked.
+
+## 2. Once AI reaches the site, can it read the facts?
+
+**My result: it depends on the visiting tool and the page.** I tested invented content on my own sites. In [80 runs](../reports/s5/findings.md) with Claude's developer API fetch tool, short links in Markdown pages failed in all 20 relevant runs, while full links worked in 20 of 20. Facts available only after JavaScript ran were missed in 10 of 10; the same facts in the initial page worked in 10 of 10. The questions were repeated, so these are run counts, not independent customer outcomes. [Anthropic documents limitations of its web fetch tool](https://platform.claude.com/docs/en/agents-and-tools/tool-use/web-fetch-tool); other tools can behave differently.
+
+I then gave Claude's API fetch tool and ChatGPT Work matching addresses on the same test site and asked each to find three invented codes. Each had six visits, in [two rounds](../reports/s6-repeat/findings.md) on one day. Claude's fetch visits followed the same pattern all six times. The tool read the plain code, but not the JavaScript-only or `robots.txt`-excluded code. It also opened the Markdown files through visible links. It did not receive the text of the sign-in notice. ChatGPT Work opened the site in five visits; in those visits its browser read all three codes and the sign-in notice, but could not read the linked Markdown files. Its sixth visit returned a fetch error after one request for `robots.txt`. I do not know why it took that different path. These are **two tool modes**, not a ranking of the companies.
+
+An **interceptor** can choose a page format when a visitor arrives. My earlier interceptor test delivered Markdown with the same facts to a visitor our site recognized as an agent. It measured what that agent received after it already had the URL. It did **not** measure discovery or citations. A business could consider another format where a real tool cannot read its existing page, but should check the actual tool and preserve the same facts for people and agents. A simpler copy is not automatically a visibility strategy.
+
+There is related, early research. One [agent-ready shopping-site experiment](https://arxiv.org/abs/2607.12056) reported higher task success for an agent-friendly site. Its authors call the evidence preliminary. The experiment changed several features together, so it cannot isolate which change helped. The [web.dev guide](https://web.dev/articles/ai-agent-site-ux) describes practical browser-agent concerns such as usable controls and stable page behavior. Neither source shows that an ordinary business will be found more often in AI search after making those changes.
+
+## 3. Can the site tell who is asking and limit access?
+
+**My result: sometimes it can identify the operator; that alone does not grant access to a user's data.** The five ChatGPT Work visits that opened my site looked like an ordinary Chrome browser by name, and their addresses were outside the three OpenAI lists I checked. All 60 requests in those visits carried signatures that my server verified using keys from `chatgpt.com`. Claude's API fetch visits named `Claude-User` and had no signatures; their addresses matched Anthropic's [published API ranges](https://platform.claude.com/docs/en/api/ip-addresses), but not the [crawler list](https://claude.com/crawling/bots.json) I checked. The sixth ChatGPT visit looked different again: an unsigned `OAI-SearchBot` request from a listed address, followed by a fetch error. One user-agent check, crawler-address list, or signature requirement would not have described all these visits correctly.
+
+[OpenAI says ChatGPT Work's cloud browser signs outbound requests](https://help.openai.com/en/articles/11845367-chatgpt-works-cloud-browser-allowlisting). Its guidance describes verification by Cloudflare, Akamai, and other providers. Web Bot Auth is still an [IETF working-group draft](https://datatracker.ietf.org/wg/webbotauth/documents/). A valid signature shows control of a key associated with an operator; it does not identify the human user or say what that person allowed. A network-address match is also evidence about an operator, with different limits. A user-agent name alone is only a claim: one unrelated address sent my site 397 probes for secret and settings files while using Claude's name.
+
+My own test agents exposed the permission gap. A fake agent used **my test bot's name** and a wrong signing key, yet read a protected page when it held a valid sign-in token. My test code did the sign-in for this agent. In a later, narrow gate for that test bot, three correctly signed runs passed and three fake-key plus three unsigned runs were blocked. These tests used my own site and signing code, checked for interoperability with Cloudflare's implementation. They do not prove that a real commercial agent and a real user's permission have been safely linked.
+
+For private data or actions, I would ask three separate questions: **Which operator sent this request? Which user authorized it? What exactly may this request do?** The [Model Context Protocol (MCP) authorization specification](https://modelcontextprotocol.io/specification/2026-07-28/basic/authorization) gives connected AI tools a way to use access tokens on behalf of a user, when authorization is implemented. It does not make an agent's web-request signature a statement of user consent. A rule requiring verified operator identity, limited user permission, and fresh approval for a consequential action is **my proposal**, not a rule I tested as a complete system. `robots.txt` is a crawler preference signal, not a lock on private pages.
+
+## What a business can do now
+
+| Goal | A defensible action today | What it does not prove |
+|---|---|---|
+| Be eligible to appear | Publish useful, accessible pages; check indexing and the access rules for each search crawler you want | A ranking or citation gain |
+| Let a visiting tool read facts | Put essential facts in content that the target tool can actually reach; test links and JavaScript behavior with that tool | That the tool will discover the page on its own |
+| Recognize visitors | Check signatures where offered, or the relevant published network ranges; keep product and mode distinct | The user's identity or consent |
+| Protect private data or actions | Enforce sign-in, limited permissions, and action approval at the service itself | That bot rules or a signed request alone are sufficient |
+
+**What remains open:** whether the public-page pilot gets indexed and whether GEO changes or an interceptor affect selection or citation; how other agent products, including Muse and Hark, visit the site; and how real agents should bind operator proof to a person's permission. I have not tested real businesses or customers. The pilot may end with “not indexed” or “no clear difference.”
+
+**Method note.** The access tests used invented content and one Claude fetch mode. The visitor comparison used one account and six visits per mode on one day; five ChatGPT visits opened the site. The prompt asked for every code, which encouraged exhaustive browsing. In the 80-run test, each page address showed the name of the test version, and the model saw it. This may have changed which addresses the model tried. It probably did not change the two tool limits reported here (short links and JavaScript). The 10 runs for each version repeated 2 questions. Identity observations are about the requests my server saw, not every request those products can make. The Study 8 public-page pilot has no outcome in this article.
