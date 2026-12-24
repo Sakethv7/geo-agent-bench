@@ -1,6 +1,6 @@
 # Findings
 
-Seven findings from the benchmark, each with its evidence and its limit. Each headline names the scope of its test. I mark each untested explanation as **Hypothesis**. All findings are about agents that already have the site URL. None is about search ranking or citation (see the stage table in the README). The numbers come from the tables in `reports/`. The design docs explain how each was measured.
+Nine findings from the benchmark, each with its evidence and its limit. Each headline names the scope of its test. I mark each untested explanation as **Hypothesis**. All findings are about agents that already have the site URL. None is about search ranking or citation (see the stage table in the README). The numbers come from the tables in `reports/`. The design docs explain how each was measured.
 
 **1. A shortcut in the page head was invisible to Claude's fetch tool.** Claude's fetch tool returns the page as markdown text and drops the HTML head. A `<link rel="alternate">` to a markdown copy never reached the model. Only a visible pointer line in the page body worked, and even then Claude read `llms.txt` in 1 of 6 runs on a 9-page site. Limit: one agent tool, one small site.
 
@@ -15,3 +15,7 @@ Seven findings from the benchmark, each with its evidence and its limit. Each he
 **6. Qwen3-8B needed a better harness, not a better model.** Qwen3-8B scored 0 of 12 with plain fetch tools. It scored 12 of 12 with deterministic navigation and a bounded context. The same model failed the OAuth task 0 of 3 because it never followed the link in the 401 reply. Limit: one model, one quantization.
 
 **7. In one probe, OpenAI's hosted web search fetched live and named itself.** A probe showed `ChatGPT-User` and `OAI-SearchBot` requests from IPs inside the files OpenAI publishes. Three fetches came from three IPs, so matching runs by IP would fail and matching by host token works. A repeat page was served from a cache. Limit: one probe, two time windows, one model.
+
+**8. Claude's fetch tool could not follow relative links or run JavaScript.** Relative links failed in 20 of 20 runs, and full links worked in 20 of 20. A fact that only JavaScript showed was missed in 10 of 10 runs, and found in 10 of 10 when it was in the page. Limit: one tool, tiny invented sites, 2 questions repeated. Page addresses showed the test version name, which may have changed which addresses the model tried. [Result table](reports/s5/findings.md)
+
+**9. ChatGPT Work signed its requests while it looked like an ordinary browser.** In 5 visits that opened the site, 60 of 60 requests carried signatures that my server verified. A sixth visit made one unsigned request and then failed. Claude's API fetch tool signed none of its visits. Limit: one account, one day. [Repeat visits](reports/s6-repeat/findings.md)
