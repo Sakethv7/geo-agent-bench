@@ -319,6 +319,15 @@ The goal now runs from GEO today to agents that visit websites, including who th
 - **Status:** current.
 - **ADR:** none.
 
+### E32 (2026-12-24): The design records, this log and the pilot checks are public
+
+- **Came from:** E31 and the owner's approval. It replaces the limit line of E31.
+- **Evidence:** measured. geo-agent-bench PR 4 is merged. It removed no line that was on the public main branch.
+- **Against:** none found.
+- **Limit:** the code for Studies 2 to 8 is not on the main branch. The pilot page paths now show on a public repository page, so a later test must not count the pilot pages.
+- **Status:** current.
+- **ADR:** none.
+
 ## Open
 
 - Does an agent that writes its own queries find the pages for s04 and s05?
