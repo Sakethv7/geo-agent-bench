@@ -863,3 +863,542 @@ The parser now ignores a token request that the server logged before the run's s
 
 1. The open questions of ADR-031 apply here.
 2. **Code against docs.** `metrics.py` uses a bootstrap interval for every measure. Earlier docs (ADR-028 open question 5) already named the Wilson interval as a planned fix. This addendum makes that plan concrete for new reports only.
+
+
+# Addendum: offline fetch labels (ADR-032, added 2026-11-26)
+
+Status: approved 2026-11-26. Built.
+
+## Visual Level
+
+```mermaid
+flowchart TD
+    RUN[Saved run records for the 36 task runs]:::ext
+    TXT[Saved text of each successful fetch]:::ext
+    EV[Evidence graph for 4 tasks]:::new
+    CHK{Is every input complete?}:::new
+    STOP[Stop and write no report]:::bad
+    LAB[Label each fetch attempt]:::new
+    OUT[Write attempt, run and variant tables]:::new
+    RUN --> CHK
+    TXT --> CHK
+    EV --> CHK
+    CHK -- no --> STOP
+    CHK -- yes --> LAB --> OUT
+    classDef new fill:#dbeafe,stroke:#2563eb,color:#111
+    classDef ext fill:#e5e7eb,stroke:#6b7280,color:#111
+    classDef bad fill:#fee2e2,stroke:#dc2626,color:#111
+```
+
+Caption: An offline step reads files that ADR-031 already saved, and adds one hand-written task graph. Blue is new. Grey exists today. Red is the failure path.
+
+**Complexity tier: single script.** The new part is one module that reads files and writes CSV files. The benchmark as a whole stays a single-process tool plus one small VM. This ADR needs no VM, no network and no model.
+
+**Why this part exists.** The site log shows the requests that reached the server. A fetch tool can answer from a cache, or it can refuse a URL. Neither case reaches the server. The *trajectory* is the ordered list of the agent's fetch attempts. Only the run record holds it. A site-side measure alone can therefore miss part of the agent's work.
+
+**Why a task graph is needed.** "Useful" depends on what the agent can know at that moment. Take `tl05`. A link to the extended warranty page can show early. The agent cannot know that this page matters until it has read the product's warranty class. A *directed acyclic graph* (DAG) records such order: an arrow means "read this first", and no arrow leads back.
+
+**Boundaries.**
+
+| Part | Change |
+|---|---|
+| Server, runner, adapters, run record | None. |
+| `metrics.py` and old reports | None. |
+| New module `src/geobench/fetch_labels.py` | Reads runs, texts and the evidence graph. Writes tables. |
+| New data file `tasks/evidence_adr032.yaml` | The evidence graph. |
+| New output `reports/clean-tasks-labels/` | Three CSV files. No run host, token or IP. |
+
+**What this does not measure.** Why the agent made a fetch. Whether a detour was wrong. The token cost of one fetch. Search visibility.
+
+## Open questions (ADR-032)
+
+1. The open questions of ADR-032 apply here.
+
+
+# Addendum: names (ADR-033, added 2026-11-26)
+
+Status: approved 2026-11-26. Built. No deploy.
+
+## Visual Level
+
+```mermaid
+flowchart TD
+    A[Read a version name]:::new
+    B{Is it from a finished run?}:::new
+    C[Map it for scoring and keep the record]:::new
+    D{Is it an old name in a new plan?}:::new
+    X[Refuse the plan]:::bad
+    E[Serve and run it]:::new
+    A --> B
+    B -- yes --> C
+    B -- no --> D
+    D -- yes --> X
+    D -- no --> E
+    classDef new fill:#dbeafe,stroke:#2563eb,color:#111
+    classDef bad fill:#fee2e2,stroke:#dc2626,color:#111
+```
+
+Caption: Blue is new. Red is the refused path.
+
+The names changed. The design did not. The package is `src/searchbench/`. Earlier parts of this document use old names. ADR-033 maps them. A new run on the live site needs new host names, which are not deployed.
+
+## Open questions (ADR-033)
+
+1. The open questions of ADR-033 apply here.
+
+
+# Addendum: Study 2, three search pipelines (ADR-034 to ADR-037, added 2026-11-26)
+
+Status: approved 2026-11-26. Built. No paid run yet.
+
+## Visual Level
+
+```mermaid
+flowchart TD
+    F[Seeded facts for 3 companies]:::new
+    P[About 60 markdown pages]:::new
+    I[BM25 index in memory]:::new
+    Q[Questions with known answers]:::new
+    R[Runner that reserves cost before each call]:::new
+    C[Three pipelines]:::new
+    M[Anthropic API]:::ext
+    K{Did the call work?}:::new
+    E[Save an error record and stop]:::bad
+    O[Run records]:::new
+    S[Scorer and report tables]:::new
+    F --> P --> I --> C
+    Q --> R --> C
+    C --> M --> K
+    K -- no --> E
+    K -- yes --> O --> S
+    classDef new fill:#dbeafe,stroke:#2563eb,color:#111
+    classDef ext fill:#e5e7eb,stroke:#6b7280,color:#111
+    classDef bad fill:#fee2e2,stroke:#dc2626,color:#111
+```
+
+Caption: One local program builds the pages and the index, runs the questions and scores them. Blue is new. Grey exists today. Red is the failure path. The `standard` pipeline skips the API call.
+
+**Complexity tier: single-process tool.** It is smaller than Study 1. It needs no web server, no VM, no DNS and no database. About 60 short pages fit in memory. A search service or a vector database would add setup and answer no question here.
+
+**Why we build all three.** A comparison explains a difference only when one thing changes. Live products differ in pages, index, model and tools at the same time. Here the pages, the index and the model are fixed, and the pipeline changes.
+
+**New modules**, flat under `src/searchbench/`:
+
+| Module | Job |
+|---|---|
+| `market.py` | Builds companies, facts and pages from one seed. Checks the tasks against the facts. |
+| `search.py` | Builds the BM25 index and answers queries. |
+| `ledger.py` | Reserves and settles money in an append-only file. |
+| `pipelines.py` | Runs `standard`, `answer-5`, `answer-10` and `agentic`. |
+| `search_metrics.py` | Scores records and writes tables. |
+| `search_check.py` | The free check: ranks of the needed pages for the question text. |
+| `search_runner.py` | Reads a plan, checks it, runs the batch, reserves and settles money. |
+
+**Reuse from Study 1:** `final_answer`, `is_correct` and the interval functions in `metrics.py`, the JSONL loader, and the plan-file style. **Not reused:** the web server, request logs, run hosts, vendor fetch adapter and interceptor.
+
+**What comes later.** Study 3 changes pages and adds delivery by interceptor at index time. This design adds no hook for it now. The page builder and the index stay separate, so Study 3 can change what the indexer reads.
+
+**What this does not measure.** Real search engines, real products, real crawlers, user clicks, vendor memory use, or the effect of any page change.
+
+## Open questions (Study 2)
+
+1. The open questions of ADR-034 to ADR-037 apply here.
+2. The README now says that Study 2 measures our own search only.
+
+# Study 3: what a page change does to found, ranked, cited and cost (proposed 2026-11-27)
+
+Status: approved 2026-11-27 for the free rank test only. See ADR-038 to ADR-040.
+
+## Visual Level
+
+```mermaid
+flowchart TD
+    M[Build the base market]:::ext
+    V[Change one company's pages]:::new
+    F{Are all fact values the same?}:::new
+    X[Stop the run]:::bad
+    I[Build the search index]:::ext
+    S[Rank each frozen question]:::ext
+    T[Write rank and reading size]:::new
+    G{Does a change pass the rule?}:::new
+    N[Report no rank gain]:::bad
+    P[Propose a paid citation test]:::new
+    M --> V --> F
+    F -- no --> X
+    F -- yes --> I --> S --> T --> G
+    G -- no --> N
+    G -- yes --> P
+    classDef new fill:#dbeafe,stroke:#2563eb,color:#111
+    classDef ext fill:#e5e7eb,stroke:#6b7280,color:#111
+    classDef bad fill:#fee2e2,stroke:#dc2626,color:#111
+```
+
+Caption: Study 3 puts a page-change step in front of the Study 2 search. Blue is new, grey exists today (not yet committed), and red stops or ends the path.
+
+## Complexity tier
+
+Single-process tool. All pages and indexes live in memory. About 20 seeds and 19 versions per seed (1 base, plus 6 changes for each of 3 targets) give about 380 small indexes. I have not timed this. It needs no server, database or queue, so a higher tier is not justified.
+
+## Parts
+
+| Part | New? | Job |
+|---|---|---|
+| `market.py` | Exists | Builds the base market from a seed. |
+| `search.py` | Exists, unchanged | BM25 over whole pages. Embedding model: none. Distance metric: none. |
+| `geo_variants.py` | New | Applies one change to one company and checks that fact values stay the same. |
+| `geo_check.py` | New | Runs all versions, ranks questions, writes rows and applies the rank rule. |
+| `tasks/queries_geo.yaml` | New | The frozen non-branded questions. |
+| `cli.py` | Small change | Adds the `geo-check` command. |
+
+## Data flow
+
+A seed gives base pages. A change gives a new page list for one target. The existing index builder reads that list. Each question gives one ranked list. A page counts for a question when it holds a fact that the question wants. `geo_check.py` writes one row for each seed, target, version and question.
+
+**The interceptor.** The free test does not call the web interceptor. An interceptor chooses which form of a page a visitor gets. Here, the page version stands for what an indexer reads. It does not test how a real crawler is identified or served. Study 1 tested parts of that.
+
+## What the free part cannot show
+
+It cannot show citation, answer quality, token counts, crawl, or any real engine. It shows rank in one word search over fictional pages.
+
+## What we give up
+
+The tool is small because it copies no real engine: no links, no reranker, no meaning-based search and no freshness signals.
+
+## Open questions
+
+See the open questions of ADR-038 to ADR-040.
+
+# Study 4: does a page change matter on real engines? (proposed 2026-11-27)
+
+Status: proposed 2026-11-27. Not approved. No Study 4 code exists and no page was changed.
+
+## Visual Level
+
+```mermaid
+flowchart TD
+    N[Keep the 32 portfolio notes]:::old
+    P[Split them into random pairs]:::new
+    B[Build the site with static text for one half]:::new
+    G{{Does the build pass its checks?}}:::new
+    X[Keep the old site]:::bad
+    H[Serve the site from GitHub Pages]:::old
+    R[Record each stage every week]:::new
+    C[Compare treated with control]:::new
+    N --> P --> B --> G
+    G -- no --> X
+    G -- yes --> H --> R --> C
+    classDef old fill:#e5e7eb,stroke:#6b7280,color:#111
+    classDef new fill:#dbeafe,stroke:#2563eb,color:#111
+    classDef bad fill:#fee2e2,stroke:#dc2626,color:#111
+```
+
+Caption: Only the portfolio build changes. Records are read from outside. Grey exists today, blue is new and red is the failure path.
+
+## Complexity tier
+
+**Single script plus a manual log.** One small script reads public pages and writes a table. People read Search Console, Bing and the answer engines. There is no server, database or scheduled service. The portfolio build gets one change in its own repo. An automated tracker would be a higher tier, and about 10 weekly records do not need it.
+
+## Parts
+
+| Part | Where | State |
+|---|---|---|
+| Pair list and seed | `tasks/pairs_s4.yaml` in this repo | Not built |
+| Page snapshot command | `searchbench site-snapshot` in this repo | Not built. A one-time script made `served.csv` |
+| Static note text for treated notes | Portfolio repo, build plugin | Not designed there |
+| Weekly engine records | CSV files in `reports/s4/weekly/` | Not started |
+| Saved questions | `reports/s4/before/queries.yaml` | Draft |
+
+## How Study 4 relates to Studies 1 to 3
+
+Study 1 asked what an agent reads when it already has the address. Study 3 asked what page changes do in our own search. Study 4 asks whether one change matters on engines that we do not control. Study 4 can show less than the others, because we cannot see inside those engines.
+
+## Open questions
+
+See ADR-043. The portfolio change needs its own four design docs in the portfolio repo.
+
+---
+
+# Study 5: can an AI visitor get to your words and links? (proposed 2026-11-28)
+
+## Visual Level
+
+```mermaid
+flowchart TD
+    A[Build 8 small test sites with the same facts] --> B[Ask Claude one fact on each site]
+    B --> C[Save the server log and the tool text]
+    C --> D{Did the tool open the answer page?}
+    D -- no --> E[Record a navigation mistake]
+    D -- yes --> F{Does the tool text hold the fact?}
+    F -- no --> G[Record a reading mistake]
+    F -- yes --> H{Is the answer right?}
+    H -- no --> I[Record an answering mistake]
+    H -- yes --> J[Record success]
+    class A,D,F new
+    class E,G,I bad
+    classDef new fill:#dbeafe,stroke:#2563eb,color:#111
+    classDef bad fill:#fee2e2,stroke:#dc2626,color:#111
+```
+
+The test changes one thing on a site and records where Claude stops. Blue marks new parts, and red marks a failed run.
+
+## Complexity tier
+
+**Single-process tool plus the existing test server.** Study 5 adds site versions, tasks and one plan file. It uses the current server, runner and report. It adds no service and no database.
+
+## Parts
+
+| Part | New or old | Job |
+|---|---|---|
+| 8 site versions | New, in a new content module | The same invented facts, with one difference between versions |
+| Tasks and plan | New files | 2 lookup questions, 8 versions, 5 repeats |
+| Free access check | New command | Confirm that each site is built as designed, with no model |
+| Server and request log | Old | Serve pages and record each request |
+| Claude with its own fetch tool | Old | The one agent in this study |
+| Runner cost cap | New use of the old ledger | Stop before spend passes the cap |
+| Failure step label | New report column | opened, read, answered or success |
+
+## What a source already says
+
+Anthropic's [web fetch tool page](https://platform.claude.com/docs/en/agents-and-tools/tool-use/web-fetch-tool), read on 2026-11-28, states two limits. The tool does not support sites that JavaScript renders. The tool fetches only URLs that appeared earlier in the conversation, and links in earlier fetch results count. The page does not say how it treats a relative link. So some results are expected. This study gives measured examples with a fixed version beside each flaw. It does not discover these two rules.
+
+## What the study cannot show
+
+It tests one agent and one fetch tool. It cannot speak for crawlers, search products, browsing apps with their own browser, or real websites.
+
+## Open questions (Study 5)
+
+1. Do you accept a result that may only confirm what the tool page says?
+2. Answered in part on 2026-11-28: the sites use the owner's domain, `wanderingcodersv.dev`. `legacy-l` on that domain returned status 200. The new name `html-full-large` does not resolve, so the server may still use the names from before ADR-033 (inferred, not checked on the server). Before a deploy, check which old addresses it would stop.
+3. Should a later study add an agent with a real browser? Flaws 1 and 2 may give a different result there.
+
+**Deployment shape (ADR-047, design approved 2026-11-29).** Study 5 would run as a second service beside the old one on the same server, behind the same Caddy. The tier stays a single-process tool plus a test server. Steps: `study5-online-setup.md`.
+
+---
+
+# Study 5b: the page text runs again with neutral names (proposed 2026-11-29)
+
+## Visual Level
+
+```mermaid
+flowchart TD
+    A[Serve the 4 page text sites under names with no meaning] --> B{Does any page or address hint at its version?}
+    B -- yes --> X[Stop and fix before any run]
+    B -- no --> N[Run Claude 40 times]
+    N --> C[Score right answers as before]
+    N --> D[Hide versions and label each failed answer]
+    C --> E[Report both]
+    D --> E
+    class A,N,D new
+    class X bad
+    classDef new fill:#dbeafe,stroke:#2563eb,color:#111
+    classDef bad fill:#fee2e2,stroke:#dc2626,color:#111
+```
+
+The pages stay the same, and only their names change. Blue is new, and red stops the study.
+
+**Complexity tier:** unchanged, a single-process tool plus the test server. It adds name aliases, one plan file and one check. It adds no service.
+
+**What is old.** The pages, questions, agent, runner, limits and rule of Study 5.
+
+## Open questions (Study 5b)
+
+1. Will you check a sample of 10 answer labels? Without that, the report says that only Claude labeled them.
+
+---
+
+# Study 6: how do real agents identify themselves and get information? (proposed 2026-11-29)
+
+## Visual Level
+
+```mermaid
+flowchart TD
+    A[Give a real agent one fresh address] --> B[Agent visits our test pages]
+    B --> C[Record what it asks for and what it shows about itself]
+    C --> D{Is there a valid signature from the maker?}
+    D -- yes --> P[Identity proven]
+    D -- no --> E{Is its address on the maker's list?}
+    E -- yes --> M[Address matched]
+    E -- no --> X[Only a name, or nothing]
+    class A,B,C,D,E,P,M new
+    class X bad
+    classDef new fill:#dbeafe,stroke:#2563eb,color:#111
+    classDef bad fill:#fee2e2,stroke:#dc2626,color:#111
+```
+
+We visit our own site with real agent products and record the proof that each one gives. Blue is new, and red means that the site cannot tell who came.
+
+## Complexity tier
+
+**Unchanged: a single-process tool plus the test server.** Study 6 adds one test site, more fields in the request log and one report. No model runs in our code, except an optional Claude API visit.
+
+## Parts
+
+| Part | New or old | Job |
+|---|---|---|
+| Visit site, under the name `visit` | New | Small pages that show how an agent reads and what it does at a sign-in wall |
+| Visit log fields | New | Header names, and the values of a fixed list of headers |
+| Signature check | Old | Ed25519 check under the current Web Bot Auth working draft |
+| Published address lists | Old file, new download | Match a visit to the lists that makers publish |
+| Visit report | New | One row for each visit |
+
+## What it cannot show
+
+It shows what a product did on one day, on one account, in the mode that we used. It gives no rate. It does not test what a site should allow. It does not test many agents at once.
+
+## Open questions (Study 6)
+
+1. Which agent products can you use today? I will not ask you to buy a plan.
+2. May I download the makers' published address lists (small JSON files)?
+
+---
+
+# Study 7: which permission rules should a site use for agents? (proposed 2026-11-29)
+
+## Visual Level
+
+```mermaid
+flowchart TD
+    A[Write 5 rules, from weak to strict] --> B[Send honest and bad requests to each rule]
+    B --> C{Did the rule stop the bad request?}
+    C -- no --> X[Record the gap]
+    C -- yes --> D[Record the stop]
+    B --> E{Did the rule let the honest agent work?}
+    E -- no --> Y[Record what the rule costs]
+    E -- yes --> F[Record the success]
+    D --> G[Compare rules with what real agents sent us]
+    F --> G
+    class A,B,G new
+    class X,Y bad
+    classDef new fill:#dbeafe,stroke:#2563eb,color:#111
+    classDef bad fill:#fee2e2,stroke:#dc2626,color:#111
+```
+
+Each rule meets the same requests, and we record what it stops and what it breaks. Blue is new, and red is a gap or a cost.
+
+## Complexity tier
+
+**Single-process tool.** The rules are plain functions with a test client in one Python process. No model, no new service and nothing online.
+
+## Words
+
+| Word | Meaning here |
+|---|---|
+| Software proof | A valid signature. It shows which maker's key signed the request |
+| User token | What a sign-in gives: this holder may act for this user |
+| Scope | What the token allows, such as read or buy |
+| Bound token | The site remembers which signer got the token, and accepts it from that signer only |
+| One-time value (nonce) | A random value in a signature. A site can refuse one that it saw before |
+| Replay | Sending a copy of an earlier signed request again |
+
+## What this study can and cannot show
+
+Most results follow from how each rule is written. So this is a **worked example of the rules and their gaps**. It does not discover how likely an attack is. Two parts use real data: the headers that ChatGPT sent to our site, and what each observed tool could pass.
+
+Binding a token to a key is not new. An existing standard, DPoP (RFC 9449), binds a token to a key that the client holds. I describe it from memory and did not reread it. Our idea differs in one way: the site binds the sign-in to the **signature that the agent already sends**, so the agent does nothing new. I did not search for earlier work on this idea.
+
+## Open questions (Study 7)
+
+1. Which actions matter most to you: reading private data, buying, or changing an account?
+
+---
+
+# Study 8: do GEO changes and an interceptor matter in real search? (proposed 2026-11-29)
+
+## Visual Level
+
+```mermaid
+flowchart TD
+    A[Publish pairs of rival test pages on our domain] --> B[Give one page in each pair a change]
+    B --> C[Tell search engines that the pages exist]
+    C --> D{Did enough pilot pages get indexed?}
+    D -- no --> X[Report that they were not found, and stop]
+    D -- yes --> E[Publish the full set]
+    E --> F[Log which bots visit and what each one gets]
+    E --> G[Ask normal, AI answer and agentic search]
+    G --> H[Count which page of each pair wins]
+    class A,B,C,E,F,G,H new
+    class X bad
+    classDef new fill:#dbeafe,stroke:#2563eb,color:#111
+    classDef bad fill:#fee2e2,stroke:#dc2626,color:#111
+```
+
+Two rival pages answer the same question, and only one has the change. Blue is new, and red is a valid early end.
+
+## Complexity tier
+
+**Single-process tool plus the existing test server**, with weekly checks by hand. It adds one site under the name `towns`, one plan file and a log of search results. It adds no database.
+
+## Words
+
+| Word | Meaning here |
+|---|---|
+| Contest | Two pages from two invented businesses that answer the same invented question |
+| Treated | The page of a contest that gets the change, chosen by a saved random seed |
+| Surface | One place where we ask: a search engine, an AI answer tool or an agent |
+| Indexed | A search engine has stored the page and can show it |
+
+## Stages we measure
+
+| Stage | How | Limit |
+|---|---|---|
+| Visited by a crawler | Our own server log, with identity checked | A visit does not show use |
+| What it got | The same log: page or markdown | |
+| Indexed | Google Search Console and Bing Webmaster Tools | Needs your sign-in. Other engines do not report it |
+| Normal search | Position of both pages for the contest question | |
+| AI answer search | Which business is named, which page is cited, are the facts right | Answers change between tries |
+| Agentic search | The same, from an agent that searches by itself | Fewer checks |
+
+## What this cannot show
+
+The questions are about invented places, so no real business competes. This helps to see which of our two pages wins. It does not show that a change beats real rivals. One small new domain is not a typical site. A search company does not show why it chose a page.
+
+## Relation to older work
+
+It replaces the proposed Study 4, which would have changed your portfolio (ADR-041 to ADR-043, never approved). It uses your test domain, where we also see crawler visits.
+
+## Open questions (Study 8)
+
+1. Do you accept the risk that a search engine treats the test pages as spam and acts against `wanderingcodersv.dev`?
+2. Will you sign in to Google Search Console and Bing Webmaster Tools?
+3. Which AI search products can you use?
+
+# Study 8 full test (proposed 2026-12-24)
+
+## Visual Level
+
+```mermaid
+flowchart TD
+    A[Check that the surfaces see the pilot pages] --> B{Can they see them?}
+    B -- no --> X[Change the plan before writing pages]
+    B -- yes --> C[Write and check 24 new contests]
+    C --> D[Publish 48 new pages on the test server]
+    D --> E[Log each bot visit]
+    E --> F[Ask 24 questions on 2 surfaces at week 8]
+    F --> G[Count wins and report]
+    class A,B,C,D,F,G new
+    class X bad
+    classDef new fill:#dbeafe,stroke:#2563eb,color:#111
+    classDef bad fill:#fee2e2,stroke:#dc2626,color:#111
+```
+
+Blue is new or changed. The visit log exists today. Red is the early stop.
+
+## Complexity tier
+
+**Single-process tool plus the existing test server.** The full test adds page text, two checks and one report command. It adds no service, database or scheduled job.
+
+## Parts
+
+| Part | Today | Change |
+|---|---|---|
+| `tasks/contests_s8.yaml` | 4 pilot contests | 24 more, in groups A and B |
+| `content_towns.py` | Builds 8 pages from the file | No change expected |
+| `contest_check.py` | Checks each pair | Also checks group sizes, towns and wording across contests |
+| `contest_report.py` | Not built | New: joins the log, the check file and the seed |
+| Test server | Serves `towns`, logs bot identity | New deploy and restart, fresh bot lists |
+
+A *seed* is a fixed number that makes a random choice repeat. The seed picks the treated page from the contest id, so new contests do not change the pilot choices.
+
+## Open questions
+
+See ADR-060 to ADR-063. The server's second service has a 200 MB memory limit. It reached the limit 11 times during the pilot update. 48 more small pages should fit, but this is not tested.

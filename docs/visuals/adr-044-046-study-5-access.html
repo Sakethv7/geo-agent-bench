@@ -1,0 +1,84 @@
+<!doctype html><meta charset="utf-8"><title>Study 5: can an AI visitor get to words and links?</title>
+<style>:root{--bg:#fff;--fg:#111;--old:#e5e7eb;--olds:#6b7280;--new:#dbeafe;--news:#2563eb;--bad:#fee2e2;--bads:#dc2626}@media (prefers-color-scheme:dark){:root{--bg:#0f1115;--fg:#f3f4f6;--old:#374151;--olds:#9ca3af;--new:#1e3a8a;--news:#60a5fa;--bad:#7f1d1d;--bads:#f87171}}
+body{margin:0;background:var(--bg);color:var(--fg);font:15px system-ui,sans-serif}main{max-width:900px;margin:auto;padding:12px}
+h1{font-size:19px;margin:4px 0}p{margin:4px 0}svg{display:block;width:100%;height:auto;max-height:calc(100vh - 96px)}
+text{fill:var(--fg);text-anchor:middle;font-size:15px}.l{font-size:13px}
+.old{fill:var(--old);stroke:var(--olds)}.new{fill:var(--new);stroke:var(--news)}.bad{fill:var(--bad);stroke:var(--bads)}rect,polygon{stroke-width:2}
+.e{fill:none;stroke:var(--fg);stroke-width:1.5}.eb{stroke:var(--bads)}.k{display:inline-block;width:12px;height:12px;border:2px solid;margin:0 4px 0 12px;vertical-align:-1px}</style>
+<main><h1>Study 5: can an AI visitor get to your words and links? (proposed, ADR-044 to ADR-046)</h1>
+<p><span class="k" style="background:var(--old);border-color:var(--olds)"></span>Grey: exists today<span class="k" style="background:var(--new);border-color:var(--news)"></span>Blue: new<span class="k" style="background:var(--bad);border-color:var(--bads)"></span>Red: failure</p>
+<svg viewBox="0 20 1000 1020" role="img" aria-label="Study 5 flow with failure paths"><defs>
+<marker id="m" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0L10,5L0,10z" fill="var(--fg)"/></marker>
+<marker id="mb" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0L10,5L0,10z" fill="var(--bads)"/></marker></defs>
+<path class="e" d="M350,96 L350,134" marker-end="url(#m)"/>
+<path class="e eb" d="M475,170 L665,170" marker-end="url(#mb)"/>
+<text class="l" x="560" y="162">no</text>
+<path class="e" d="M350,206 L350,244" marker-end="url(#m)"/>
+<text class="l" x="372" y="230">yes</text>
+<path class="e" d="M350,296 L350,329" marker-end="url(#m)"/>
+<path class="e" d="M350,381 L350,419" marker-end="url(#m)"/>
+<path class="e" d="M475,455 L665,455" marker-end="url(#m)"/>
+<text class="l" x="560" y="447">yes</text>
+<path class="e" d="M350,491 L350,539" marker-end="url(#m)"/>
+<text class="l" x="372" y="520">no</text>
+<path class="e eb" d="M475,575 L665,575" marker-end="url(#mb)"/>
+<text class="l" x="560" y="567">no</text>
+<path class="e" d="M350,611 L350,659" marker-end="url(#m)"/>
+<text class="l" x="372" y="640">yes</text>
+<path class="e eb" d="M475,695 L665,695" marker-end="url(#mb)"/>
+<text class="l" x="560" y="687">no</text>
+<path class="e eb" d="M350,731 L350,790 L665,790" marker-end="url(#mb)"/>
+<text class="l" x="372" y="764">yes</text>
+<path class="e" d="M915,455 L955,455 L955,840 L350,840 L350,854" marker-end="url(#m)"/>
+<path class="e" d="M915,575 L955,575"/>
+<path class="e" d="M915,695 L955,695"/>
+<path class="e" d="M915,790 L955,790"/>
+<text class="l" x="520" y="832">after all 16 first-pass runs</text>
+<path class="e eb" d="M475,890 L665,890" marker-end="url(#mb)"/>
+<text class="l" x="560" y="882">no</text>
+<path class="e" d="M350,926 L350,974" marker-end="url(#m)"/>
+<text class="l" x="372" y="955">yes</text>
+<rect class="new" x="225.0" y="44.0" width="250" height="52" rx="8"/>
+<text x="350" y="66.5">Build 8 test sites</text>
+<text x="350" y="83.5">same invented facts</text>
+<polygon class="new" points="350,134.0 475.0,170 350,206.0 225.0,170"/>
+<text x="350" y="166.5">Is each site</text>
+<text x="350" y="183.5">built right?</text>
+<rect class="bad" x="665.0" y="144.0" width="250" height="52" rx="8"/>
+<text x="790" y="166.5">Stop</text>
+<text x="790" y="183.5">no model run</text>
+<rect class="old" x="225.0" y="244.0" width="250" height="52" rx="8"/>
+<text x="350" y="266.5">Server serves pages</text>
+<text x="350" y="283.5">and logs requests</text>
+<rect class="old" x="225.0" y="329.0" width="250" height="52" rx="8"/>
+<text x="350" y="351.5">Claude fetch tool</text>
+<text x="350" y="368.5">gets one question</text>
+<polygon class="new" points="350,419.0 475.0,455 350,491.0 225.0,455"/>
+<text x="350" y="451.5">Was the answer</text>
+<text x="350" y="468.5">exactly right?</text>
+<rect class="new" x="665.0" y="429.0" width="250" height="52" rx="8"/>
+<text x="790" y="460.0">Record success</text>
+<polygon class="new" points="350,539.0 475.0,575 350,611.0 225.0,575"/>
+<text x="350" y="571.5">Did the answer</text>
+<text x="350" y="588.5">page open?</text>
+<rect class="bad" x="665.0" y="549.0" width="250" height="52" rx="8"/>
+<text x="790" y="571.5">Navigation mistake</text>
+<text x="790" y="588.5">link or limit</text>
+<polygon class="new" points="350,659.0 475.0,695 350,731.0 225.0,695"/>
+<text x="350" y="691.5">Did the tool text</text>
+<text x="350" y="708.5">hold the fact?</text>
+<rect class="bad" x="665.0" y="669.0" width="250" height="52" rx="8"/>
+<text x="790" y="691.5">Reading mistake</text>
+<text x="790" y="708.5">text never arrived</text>
+<rect class="bad" x="665.0" y="764.0" width="250" height="52" rx="8"/>
+<text x="790" y="786.5">Answering mistake</text>
+<text x="790" y="803.5">check the scorer too</text>
+<polygon class="new" points="350,854.0 475.0,890 350,926.0 225.0,890"/>
+<text x="350" y="886.5">Did the 3 control</text>
+<text x="350" y="903.5">sites work first?</text>
+<rect class="bad" x="665.0" y="864.0" width="250" height="52" rx="8"/>
+<text x="790" y="886.5">Stop</text>
+<text x="790" y="903.5">find the setup fault</text>
+<rect class="new" x="200.0" y="974.0" width="300" height="52" rx="8"/>
+<text x="350" y="996.5">Run the rest under $15 cap</text>
+<text x="350" y="1013.5">report counts; cap hit: no verdict</text></svg></main>

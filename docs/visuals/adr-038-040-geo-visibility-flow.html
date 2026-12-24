@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Study 3: found, ranked, cited and cost</title>
+<style>
+:root{--bg:#fff;--fg:#111827;--old:#e5e7eb;--olds:#6b7280;--new:#dbeafe;--news:#2563eb;--bad:#fee2e2;--bads:#dc2626}
+@media (prefers-color-scheme:dark){:root{--bg:#0f1115;--fg:#e5e7eb;--old:#2a2f38;--olds:#9ca3af;--new:#172f55;--news:#60a5fa;--bad:#4a1c1f;--bads:#f87171}}
+body{margin:0;padding:12px 16px;background:var(--bg);color:var(--fg);font:14px system-ui,sans-serif}
+h1{font-size:17px;margin:0 0 6px}p{margin:4px 0 8px}
+svg{display:block;width:100%;max-width:940px;height:auto}
+rect,polygon{stroke-width:1.5}.o{fill:var(--old);stroke:var(--olds)}.n{fill:var(--new);stroke:var(--news)}.b{fill:var(--bad);stroke:var(--bads)}
+text{fill:var(--fg);font:13px system-ui,sans-serif;text-anchor:middle}.l{font-size:12px}
+line,path.e{stroke:var(--olds);stroke-width:1.5;fill:none;marker-end:url(#a)}
+span{display:inline-block;width:12px;height:12px;border:1.5px solid;margin:0 5px 0 14px;vertical-align:-2px}
+</style></head><body>
+<h1>Study 3: what one page change does</h1>
+<p><span style="background:var(--old);border-color:var(--olds);margin-left:0"></span>Exists today (not yet committed)<span style="background:var(--new);border-color:var(--news)"></span>New<span style="background:var(--bad);border-color:var(--bads)"></span>Failure or stop path</p>
+<svg viewBox="0 0 940 620" role="img" aria-label="Flowchart of Study 3">
+<defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="var(--olds)"/></marker></defs>
+<!-- column 1: build -->
+<rect class="o" x="20" y="15" width="240" height="46" rx="6"/><text x="140" y="43">Build the base market</text>
+<rect class="n" x="20" y="95" width="240" height="46" rx="6"/><text x="140" y="123">Change one company's pages</text>
+<polygon class="n" points="140,170 270,210 140,250 10,210"/><text x="140" y="214">Facts and questions OK?</text>
+<rect class="b" x="20" y="305" width="240" height="46" rx="6"/><text x="140" y="333">Stop and write no output</text>
+<line x1="140" y1="61" x2="140" y2="93"/><line x1="140" y1="141" x2="140" y2="168"/><line x1="140" y1="250" x2="140" y2="303"/><text class="l" x="158" y="280">no</text>
+<!-- column 2: free test -->
+<rect class="o" x="350" y="15" width="240" height="46" rx="6"/><text x="470" y="43">Search each frozen question</text>
+<rect class="n" x="350" y="95" width="240" height="46" rx="6"/><text x="470" y="123">Record rank and reading size</text>
+<polygon class="n" points="470,170 600,210 470,250 340,210"/><text x="470" y="214">Beats the placebo?</text>
+<rect class="b" x="350" y="305" width="240" height="46" rx="6"/><text x="470" y="333">Report no rank gain</text>
+<path class="e" d="M270 210H305V38H348"/><text class="l" x="291" y="200">yes</text>
+<line x1="470" y1="61" x2="470" y2="93"/><line x1="470" y1="141" x2="470" y2="168"/><line x1="470" y1="250" x2="470" y2="303"/><text class="l" x="488" y="280">no</text>
+<!-- column 3: paid -->
+<polygon class="n" points="790,15 920,55 790,95 660,55"/><text x="790" y="59">Pilot passed and cap OK?</text>
+<rect class="b" x="670" y="150" width="240" height="46" rx="6"/><text x="790" y="178">Wait, make no paid call</text>
+<path class="e" d="M600 210H635V55H658"/><text class="l" x="620" y="200">yes</text>
+<line x1="790" y1="95" x2="790" y2="148"/><text class="l" x="806" y="126">no</text>
+<rect class="o" x="670" y="260" width="240" height="46" rx="6"/><text x="790" y="288">Reserve cost, then call model</text>
+<path class="e" d="M920 55H932V283H912"/><text class="l" x="915" y="43">yes</text>
+<polygon class="o" points="790,340 920,380 790,420 660,380"/><text x="790" y="384">Did the call fail?</text>
+<line x1="790" y1="306" x2="790" y2="338"/>
+<rect class="b" x="350" y="450" width="240" height="46" rx="6"/><text x="470" y="478">Save error, keep reservation, stop</text>
+<path class="e" d="M660 380H470V448"/><text class="l" x="625" y="372">yes</text>
+<rect class="n" x="670" y="460" width="240" height="46" rx="6"/><text x="790" y="480">Score citations: live search</text><text x="790" y="497">and fixed page set</text>
+<line x1="790" y1="420" x2="790" y2="458"/><text class="l" x="806" y="444">no</text>
+<rect class="n" x="670" y="555" width="240" height="46" rx="6"/><text x="790" y="583">Report each stage and cost</text>
+<line x1="790" y1="506" x2="790" y2="553"/>
+</svg>
+<p>The first two columns cost no API money. The third column needs your approval and a later design review. Real search engines are outside this chart.</p>
+</body></html>
