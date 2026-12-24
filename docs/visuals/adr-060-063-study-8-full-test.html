@@ -1,0 +1,71 @@
+<!doctype html><meta charset="utf-8"><title>Study 8: the full test</title>
+<style>:root{--bg:#fff;--fg:#111;--old:#e5e7eb;--olds:#6b7280;--new:#dbeafe;--news:#2563eb;--bad:#fee2e2;--bads:#dc2626}@media (prefers-color-scheme:dark){:root{--bg:#0f1115;--fg:#f3f4f6;--old:#374151;--olds:#9ca3af;--new:#1e3a8a;--news:#60a5fa;--bad:#7f1d1d;--bads:#f87171}}
+body{margin:0;background:var(--bg);color:var(--fg);font:15px system-ui,sans-serif}main{max-width:900px;margin:auto;padding:12px}
+h1{font-size:19px;margin:4px 0}p{margin:4px 0}svg{display:block;width:100%;height:auto;max-height:calc(100vh - 96px)}
+text{fill:var(--fg);text-anchor:middle;font-size:15px}.l{font-size:13px}
+.old{fill:var(--old);stroke:var(--olds)}.new{fill:var(--new);stroke:var(--news)}.bad{fill:var(--bad);stroke:var(--bads)}rect,polygon{stroke-width:2}
+.e{fill:none;stroke:var(--fg);stroke-width:1.5}.eb{stroke:var(--bads)}.k{display:inline-block;width:12px;height:12px;border:2px solid;margin:0 4px 0 12px;vertical-align:-1px}</style>
+<main><h1>Study 8: the full test (proposed, ADR-060 to ADR-063)</h1>
+<p><span class="k" style="background:var(--old);border-color:var(--olds)"></span>Grey: exists today<span class="k" style="background:var(--new);border-color:var(--news)"></span>Blue: new<span class="k" style="background:var(--bad);border-color:var(--bads)"></span>Red: failure</p>
+<svg viewBox="100 0 780 980" role="img" aria-label="Full test flow with failure paths"><defs>
+<marker id="m" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0L10,5L0,10z" fill="var(--fg)"/></marker>
+<marker id="mb" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0L10,5L0,10z" fill="var(--bads)"/></marker></defs>
+<path class="e" d="M330,61.0 L330,94.0" marker-end="url(#m)"/>
+<path class="e" d="M330,158.0 L330,191.0" marker-end="url(#m)"/>
+<text class="l" x="354" y="179.5">yes</text>
+<path class="e" d="M330,241.0 L330,274.0" marker-end="url(#m)"/>
+<path class="e" d="M330,338.0 L330,371.0" marker-end="url(#m)"/>
+<text class="l" x="354" y="359.5">yes</text>
+<path class="e" d="M330,421.0 L330,454.0" marker-end="url(#m)"/>
+<path class="e" d="M330,518.0 L330,551.0" marker-end="url(#m)"/>
+<text class="l" x="354" y="539.5">yes</text>
+<path class="e" d="M330,601.0 L330,634.0" marker-end="url(#m)"/>
+<path class="e" d="M330,698.0 L330,731.0" marker-end="url(#m)"/>
+<text class="l" x="354" y="719.5">no</text>
+<path class="e" d="M330,781.0 L330,814.0" marker-end="url(#m)"/>
+<path class="e" d="M330,878.0 L330,911.0" marker-end="url(#m)"/>
+<text class="l" x="354" y="899.5">yes</text>
+<path class="e eb" d="M460.0,126 L590.0,126" marker-end="url(#mb)"/>
+<text class="l" x="525.0" y="118">no</text>
+<path class="e eb" d="M460.0,306 L590.0,306" marker-end="url(#mb)"/>
+<text class="l" x="525.0" y="298">no</text>
+<path class="e eb" d="M460.0,486 L590.0,486" marker-end="url(#mb)"/>
+<text class="l" x="525.0" y="478">no</text>
+<path class="e eb" d="M460.0,666 L590.0,666" marker-end="url(#mb)"/>
+<text class="l" x="525.0" y="658">yes</text>
+<path class="e eb" d="M460.0,846 L590.0,846" marker-end="url(#mb)"/>
+<text class="l" x="525.0" y="838">no</text>
+<path class="e eb" d="M720,331.0 L720,354 L420,354 L420,322" marker-end="url(#mb)"/>
+<rect class="old" x="200.0" y="11.0" width="260" height="50" rx="8"/>
+<text x="330" y="33">Serve the 8 pilot pages</text><text x="330" y="50">Google indexed all 8</text>
+<polygon class="new" points="330,94.0 470.0,126 330,158.0 190.0,126"/>
+<text x="330" y="123">Do both surfaces</text><text x="330" y="140">show pilot businesses?</text>
+<rect class="bad" x="590.0" y="101.0" width="260" height="50" rx="8"/>
+<text x="720" y="123">Stop before writing</text><text x="720" y="140">change the plan</text>
+<rect class="new" x="200.0" y="191.0" width="260" height="50" rx="8"/>
+<text x="330" y="213">Write 24 new contests</text><text x="330" y="230">48 pages</text>
+<polygon class="new" points="330,274.0 470.0,306 330,338.0 190.0,306"/>
+<text x="330" y="303">Do the check and</text><text x="330" y="320">your reading pass?</text>
+<rect class="bad" x="590.0" y="281.0" width="260" height="50" rx="8"/>
+<text x="720" y="303">Rewrite the pages</text><text x="720" y="320">then check again</text>
+<rect class="new" x="200.0" y="371.0" width="260" height="50" rx="8"/>
+<text x="330" y="393">Publish 48 pages</text><text x="330" y="410">same test server</text>
+<polygon class="old" points="330,454.0 470.0,486 330,518.0 190.0,486"/>
+<text x="330" y="483">Does the online</text><text x="330" y="500">check pass?</text>
+<rect class="bad" x="590.0" y="461.0" width="260" height="50" rx="8"/>
+<text x="720" y="483">Restore the backup</text><text x="720" y="500">tell no engine</text>
+<rect class="old" x="200.0" y="551.0" width="260" height="50" rx="8"/>
+<text x="330" y="573">Send sitemap and IndexNow</text><text x="330" y="590">then log each visit</text>
+<polygon class="new" points="330,634.0 470.0,666 330,698.0 190.0,666"/>
+<text x="330" y="663">Week 4: is there</text><text x="330" y="680">a spam action?</text>
+<rect class="bad" x="590.0" y="641.0" width="260" height="50" rx="8"/>
+<text x="720" y="663">Take new pages offline</text><text x="720" y="680">and report it</text>
+<rect class="new" x="200.0" y="731.0" width="260" height="50" rx="8"/>
+<text x="330" y="753">Week 8: ask 24 questions</text><text x="330" y="770">on 2 surfaces (48 checks)</text>
+<polygon class="new" points="330,814.0 470.0,846 330,878.0 190.0,846"/>
+<text x="330" y="843">Is the sign test</text><text x="330" y="860">below 0.05?</text>
+<rect class="bad" x="590.0" y="821.0" width="260" height="50" rx="8"/>
+<text x="720" y="843">Report no clear</text><text x="720" y="860">difference</text>
+<rect class="new" x="200.0" y="911.0" width="260" height="50" rx="8"/>
+<text x="330" y="933">Report a difference</text><text x="330" y="950">for that surface</text>
+</svg></main>

@@ -1510,3 +1510,866 @@ Both join `SUMMARY_MEASURES`. Older run files have no `fetch_results`, so both m
 3. The field path is confirmed against the installed SDK (`anthropic` 0.89.0): a `web_fetch_tool_result` block has `content` of type `web_fetch_result` (text at `content.content.source.data`) or `web_fetch_tool_result_error` (`error_code`, one of `invalid_tool_input`, `url_too_long`, `url_not_allowed`, `url_not_in_prior_context`, `url_not_accessible`, `unsupported_content_type`, `too_many_requests`, `max_uses_exceeded`, `unavailable`, `content_too_large`).
 4. The text files go to `<runs file folder>/fetch_text/<plan_id>/<run_id>/<n>.txt`. With the usual `--runs runs/…`, that is `runs/fetch_text/…`.
 5. Deployment step 3 asked for 300 MB free. The VM had 285 MB available before the deploy. I deployed anyway, because `clean-l` adds about 10 MB and the restart frees the old process first. After the restart the VM had 319 MB available. DNS records `clean-l` and `*.clean-l` were added on 2026-11-23, and the wildcard certificate is valid until 2027-02-22.
+
+
+# Addendum: offline fetch label contracts (ADR-032, added 2026-11-26)
+
+Status: approved 2026-11-26. Built.
+
+## Visual Level
+
+```mermaid
+flowchart TD
+    C[Run the labels command]:::new
+    I[Read the three inputs]:::new
+    V{Does every invariant hold?}:::new
+    E[Exit with an error that names the run]:::bad
+    A[Write attempts.csv]:::new
+    R[Write runs.csv]:::new
+    S[Write variants.csv]:::new
+    C --> I --> V
+    V -- no --> E
+    V -- yes --> A --> R --> S
+    classDef new fill:#dbeafe,stroke:#2563eb,color:#111
+    classDef bad fill:#fee2e2,stroke:#dc2626,color:#111
+```
+
+Caption: One command reads three inputs and writes three tables. Blue is new. Red is the failure path.
+
+## 1. Command
+
+```bash
+uv run geobench labels --runs runs/clean-tasks-runs.jsonl --evidence tasks/evidence_adr032.yaml --out reports/clean-tasks-labels
+```
+
+The text files are read from `<runs file folder>/fetch_text/<plan_id>/<run_id>/<n>.txt`, as in ADR-031.
+
+## 2. Evidence file
+
+```yaml
+tl05:
+  /products: []
+  /products/page/2: []
+  /products/page/3: []
+  /products/fx-302: [/products, /products/page/2, /products/page/3]
+  /policies/warranty/extended: [/products/fx-302]
+```
+
+The top key is a `task_id`. Each key under it is an evidence page. Its value is the list of prerequisites. Each prerequisite must be a key of the same task. The graph has no cycle.
+
+## 3. Functions
+
+```python
+def page_of(url: str, run_host: str) -> str | None: ...      # path with twins mapped, None for another host
+def links_in(text: str, run_host: str) -> set[str]: ...      # pages linked from one fetched text
+def label_run(run: dict, texts: dict[int, str], evidence: dict[str, list[str]]) -> list[dict]: ...  # one row per attempt
+```
+
+`label_run` is pure: it reads no file. `page_of` uses `mirror_path` from `content.py`.
+
+## 4. Output
+
+`attempts.csv`, one row per attempt:
+
+| Field | Type | Meaning |
+|---|---|---|
+| `run_id`, `variant`, `task_id`, `rep` | text, int | From the run record. |
+| `n` | int | Order of the attempt, from 1. |
+| `page` | text | Path only. Empty for an empty URL or another host. |
+| `label` | text | `failed`, `repeat`, `evidence`, `after_done`, `detour` or `search`. |
+| `error` | text or empty | The tool's error code. |
+| `chars` | int or empty | Characters returned. |
+| `same_chars_as_first` | 0, 1 or empty | Set on `repeat` rows only. |
+
+`runs.csv`, one row per run: `run_id`, `variant`, `task_id`, `rep`, `state`, `success`, `attempts`, one count column and one character column per label.
+
+`variants.csv`, one row per `variant`, `task_id` and `label`: `runs`, `total`, `mean_per_run`, `chars_total`. Rows with `task_id = all` sum the 4 tasks. A second set of rows, marked `excluded_run`, leaves out the 54-page `legacy-l` run on `tl07` for hypothesis 5. The command takes that run id as `--exclude-run`.
+
+`success` comes from the same scorer as `metrics.py`.
+
+## 5. Invariants
+
+1. Each attempt has exactly one label.
+2. For each run, the label counts add up to `attempts`.
+3. `attempts` equals the length of `fetch_results`.
+4. No output holds a run host, a run token or an IP address.
+5. The same inputs give the same files, byte for byte.
+
+## 6. Errors
+
+An invalid input raises `ValueError` with the run id and the broken rule. The command writes no output file.
+
+## 7. Tests (promised before any code)
+
+1. One small synthetic run reaches each of the 6 labels.
+2. A failed fetch and then a good fetch of one URL gives `failed` and then `evidence`.
+3. A page and its markdown twin count as one page.
+4. A relative link, a `#` link and a link to another host do not make a page pending.
+5. The `tl05` warranty link does not make that page pending before `/products/fx-302` is fetched.
+6. A link found in the text of attempt `n` does not change the label of attempt `n`.
+7. A missing text file, a wrong length, a broken `n` order and a graph with a cycle each raise.
+8. The invariants of section 5 hold on the synthetic runs.
+
+## Open questions (ADR-032 contracts)
+
+1. The command takes the excluded run id by hand. I take it from the ADR-031 record of the `tl07` run with 54 fetched pages.
+
+## Built differently from the draft (ADR-032, 2026-11-26)
+
+1. The command also takes `--tasks` (default `tasks/tasks_large.yaml`), because `success` needs the ground truth. Every flag has a default.
+2. `--exclude-run` is optional. The report used `--exclude-run clean-tasks-0015`.
+3. `build_labels` returns the three tables, and the command writes them. So an invalid input writes nothing.
+
+
+# Addendum: name contracts (ADR-033, added 2026-11-26)
+
+Status: approved 2026-11-26. Built.
+
+## Visual Level
+
+```mermaid
+flowchart TD
+    A[Call check_plan]:::new
+    B{Is a version name old?}:::new
+    X[Raise ValueError with the new name]:::bad
+    C[Accept the plan]:::new
+    A --> B
+    B -- yes --> X
+    B -- no --> C
+    classDef new fill:#dbeafe,stroke:#2563eb,color:#111
+    classDef bad fill:#fee2e2,stroke:#dc2626,color:#111
+```
+
+Caption: Blue is new. Red is the refused path.
+
+- Command: `searchbench`. Package: `searchbench`.
+- Version names: `html-full-small`, `md-linked-small`, `mcp-tools-small`, `signin-small`, `html-full-large`, `html-clean-large`, `md-linked-large`, `md-negotiated-large`.
+- `content.OLD_VARIANT_NAMES: dict[str, str]` maps each old name to its new name.
+- `content.current_name(variant: str) -> str` returns the new name. It returns a new or unknown name unchanged.
+- `runner.check_plan(plan)` raises `ValueError` for an old name. The message gives the new name.
+- Reports keep the version name that the run recorded.
+- `run` and `probe` now require `--plan`. The old default was an old plan.
+- Outside identifiers keep their old names. ADR-033 lists them.
+- Earlier parts of this document use old names.
+
+## Open questions (ADR-033)
+
+1. The open questions of ADR-033 apply here.
+
+
+# Addendum: Study 2 contracts (ADR-034 to ADR-037, added 2026-11-26)
+
+Status: approved 2026-11-26. Built. No paid run yet.
+
+## Visual Level
+
+```mermaid
+flowchart TD
+    L[Load the plan, tasks and market]:::new
+    V{Are all checks true?}:::new
+    X[Raise an error before any call]:::bad
+    R[Write one record per run]:::new
+    S[Score the records]:::new
+    T[Write the report tables]:::new
+    L --> V
+    V -- no --> X
+    V -- yes --> R --> S --> T
+    classDef new fill:#dbeafe,stroke:#2563eb,color:#111
+    classDef bad fill:#fee2e2,stroke:#dc2626,color:#111
+```
+
+Caption: Two commands share one record format. Blue is new. Red is the failed check.
+
+## 1. Commands
+
+```bash
+uv run searchbench search-run --plan plans/s2-pilot.yaml --runs runs/s2-pilot-runs.jsonl
+```
+
+```bash
+uv run searchbench search-report --runs runs/s2-pilot-runs.jsonl --tasks tasks/tasks_search.yaml --out reports/s2-pilot
+```
+
+## 2. Functions and types
+
+```python
+@dataclass(frozen=True)
+class Page:
+    url: str                  # "https://<company>.market.test/<path>". The host is never contacted
+    company: str
+    title: str
+    text: str                 # markdown, no page chrome
+    fact_ids: frozenset[str]
+
+@dataclass(frozen=True)
+class Hit:
+    url: str
+    title: str
+    extract: str
+    score: float
+
+def build_market(seed: int) -> list[Page]: ...
+def build_index(pages: list[Page]) -> Index: ...
+def search(index: Index, query: str, k: int) -> list[Hit]: ...     # ties ordered by url
+def run_standard(task: SearchTask, index: Index) -> dict: ...
+def run_answer(task: SearchTask, index: Index, client, model: str, k: int) -> dict: ...
+def run_agentic(task: SearchTask, index: Index, client, model: str, limits: Limits) -> dict: ...
+```
+
+`Page` here is a new type in `market.py`. It is not the `Page` of `content.py`.
+
+## 3. Task file `tasks/tasks_search.yaml`
+
+```yaml
+- task_id: s01
+  type: lookup            # lookup | multi_page | compare | conflict | no_answer
+  question: "..."
+  answer: "..."           # "NOT FOUND" for no_answer
+  answer_aliases: []
+  needed:                 # one or more sets. Any one full set is enough
+    - ["https://.../page-a"]
+  needed_facts: ["fact-id"]
+```
+
+## 4. Plan file
+
+```yaml
+plan_id: s2-pilot
+market_seed: 20261126
+ledger: runs/s2-pilot-ledger.jsonl   # every pilot plan names this same file
+order_seed: 20261126
+model: claude-sonnet-5-5
+pipelines: [standard, answer-5, answer-10, agentic]
+tasks: [s01, s02]
+reps: 1
+cap_usd: 5.0
+reserve_margin: 0.10
+price_usd_per_mtok: {input: 2.0, output: 10.0, checked: "YYYY-MM-DD"}   # the runner refuses the placeholder
+limits: {tool_calls: 10, results: 10, output_tokens: 2000, input_tokens: 60000, seconds: 180}
+```
+
+### Ledger file
+
+One JSON object per line, append only. The runner calls `fsync` after each line.
+
+| Field | Type |
+|---|---|
+| `event` | `reserved` or `settled` |
+| `plan_id`, `run_id` | text. The pair identifies one run |
+| `usd` | number. Worst case with margin, or known cost |
+| `ts` | text |
+
+```python
+def committed_usd(entries: list[dict]) -> float: ...   # per run: the settled amount, else the reserved amount
+def reserve(path: Path, plan_id: str, run_id: str, usd: float, cap_usd: float) -> None: ...   # raises CapReached before writing
+def settle(path: Path, plan_id: str, run_id: str, usd: float) -> None: ...
+```
+
+A `settled` line needs an earlier `reserved` line for the same run. Each run has at most one of each. A broken line raises `ValueError`. A lock file `<ledger>.lock` allows one batch at a time.
+
+## 5. Tools of the agentic pipeline
+
+| Tool | Input | Result |
+|---|---|---|
+| `search` | `{"query": string}` | Up to 10 of `{url, title, extract}` |
+| `open` | `{"url": string}` | `{url, title, text}`, or `{"error": "page not found"}` |
+
+## 6. Answer form
+
+The last line of a model reply is `ANSWER: <short answer>`. The line before it is `SOURCES: <url> <url>`, in the order of use. For `NOT FOUND`, `SOURCES:` can be empty. All paid pipelines get the same instruction text.
+
+## 7. Run record
+
+| Field | Type |
+|---|---|
+| `run_id`, `plan_id`, `pipeline`, `task_id`, `rep` | text and int |
+| `market_hash`, `model`, `date`, `start`, `end` | text |
+| `state` | `done`, `unparsed`, `refused`, `limit`, `error`, `interrupted` |
+| `events` | List of `{turn, kind: search or open, query or url, result_urls, ranks, chars}` |
+| `read_urls` | Pages whose full text the model got |
+| `answer_raw`, `cited_urls` | text and list |
+| `tokens`, `cost_usd`, `seconds`, `chars_to_model`, `error` | numbers and text |
+
+A `limit` record keeps its answer when it has one.
+
+## 8. Output
+
+`results.csv` (one row per run), `summary.csv` (per pipeline and job type) and `index.csv` (build time, memory, page count, hash). A measure that does not apply is empty, and never 0.
+
+## 9. Invariants
+
+1. All pipelines of one batch use one market hash.
+2. The same seed gives the same pages, byte for byte. The same query gives the same ranking.
+3. Task text and ground truth never reach the index.
+4. No model tool can read a task file, a fact id or a file on disk.
+5. Cited URLs that are not in the market count against `cite_precision`.
+6. `supported` is true only if the cited pages together hold every needed fact id.
+7. The code sends no request to a `market.test` host.
+
+## 10. Tests (promised before any code)
+
+1. BM25 scores on 3 small pages match values worked by hand.
+2. The same seed gives the same market and the same ranking.
+3. Every answerable task has a needed set that holds all its facts. No page holds the fact of a `no_answer` task.
+4. A fake model drives the agent past 10 calls. The limit path runs.
+5. A reply without an `ANSWER:` line gives `unparsed`.
+6. The cap stops the batch before a reservation that would pass it. Open reservations count.
+7. The test stops the runner after a reservation. On restart the full amount still counts, the run is `interrupted`, and no second call happens.
+8. A crash between the record and the settled line keeps the reserved amount.
+9. A new plan id with the same ledger does not reset the total.
+10. The client is built with `max_retries=0`.
+11. A request over the input limit is not sent.
+12. A broken ledger line, a second lock and a cost above its reservation each stop the batch.
+13. A rerun skips saved records. A changed market hash is refused.
+14. An API error writes one error record and no retry.
+15. `standard` rows have empty answer, citation and token measures.
+
+## Open questions (Study 2 contracts)
+
+1. The exact tool-result block form of the current Anthropic SDK. I check it at build time.
+
+## Built differently from the draft (Study 2, 2026-11-27)
+
+1. New command: `uv run searchbench search-check`. It makes no model call. It prints the rank of each needed page and the frozen hash.
+2. `search-run` takes `--tasks` (default `tasks/tasks_search.yaml`). `search-report` takes `--market-seed`.
+3. The plan has `effort`, passed to the API as `output_config.effort`. The pilot value is `low`.
+4. The plan has `frozen_hash`. A plan with a paid pipeline is refused unless it equals the hash of the pages and the task file, and unless `price_usd_per_mtok.checked` is filled in.
+5. Two more modules: `search_check.py` and `search_runner.py`.
+6. The run record also has `effort`, `frozen_hash`, `limits`, `model_calls`, `hit_tool_limit`, `cost_known` and `index` (build seconds, peak bytes, page count and hashes). So `index.csv` comes from the run records.
+7. `pipelines.run_answer` and `run_agentic` also take `effort`. `run_agentic` and `run_standard` have default limits.
+8. `events[].kind` can be `bad_call`, for a tool call with a missing input. It counts as one of the 10 calls. `ranks` is not stored, because the order of `result_urls` gives it.
+9. `ledger.committed(entries)` returns the money per run. `ledger.lock(path)` holds the lock file.
+10. In the task file, a `no_answer` task lists in `needed_facts` the facts that no page may hold.
+
+# Study 3 contracts (proposed 2026-11-27)
+
+Status: approved 2026-11-27 for the free rank test only. These cover the free rank test only. Paid contracts come later (ADR-040).
+
+## Visual Level
+
+```mermaid
+flowchart TD
+    A[Read seeds and questions]:::new
+    B[Return changed pages]:::new
+    C{Do the contracts hold?}:::new
+    X[Raise an error and write nothing]:::bad
+    D[Return one row per question]:::new
+    E[Write rows and the verdict]:::new
+    A --> B --> C
+    C -- no --> X
+    C -- yes --> D --> E
+    classDef new fill:#dbeafe,stroke:#2563eb,color:#111
+    classDef bad fill:#fee2e2,stroke:#dc2626,color:#111
+```
+
+Caption: Pages go in, rank rows come out, and a broken contract stops the run. Blue is new and red is the failure path.
+
+## 1. Command
+
+```text
+uv run searchbench geo-check [--out reports/s3]
+```
+
+Seeds 1 to 20 and the versions are constants in code, so a command option cannot change a frozen run. Exit code 0 means that the run is complete, with or without a passing change. Exit code 2 means that a check failed. The command makes no network call.
+
+## 2. Question file: `tasks/queries_geo.yaml`
+
+| Field | Type | Meaning |
+|---|---|---|
+| `query_id` | string, unique | For example `g01` |
+| `need` | string | One of 6 needs: `warranty`, `returns`, `shipping`, `support`, `price`, `accuracy` |
+| `text` | string | The query. It holds no company name and no model name |
+
+A need maps to fact ids in code. For example, `warranty` wants facts that end in `/years`. Old facts (`old_price`, `old_days`) never count. The branded group comes from `tasks/tasks_search.yaml`: the 8 questions with an answer. For these, a page counts if it is in a needed set, or if it holds a needed fact. Branded rows count only when the target owns a needed fact.
+
+## 3. Functions
+
+```python
+VERSIONS: tuple[str, ...] = ("base", "placebo", "titles", "answer-first", "facts-together", "stuffing", "chrome")
+
+def apply_version(pages: list[Page], target: str, version: str) -> list[Page]: ...
+def check_same_facts(base: list[Page], changed: list[Page], target: str) -> None: ...   # raises ValueError
+def rank_target(index: Index, query: str, target: str, wanted: frozenset[str]) -> float | None: ...
+def run_geo_check(seeds: range, queries: list[GeoQuery], tasks: dict[str, SearchTask]) -> list[GeoRow]: ...
+def verdicts(rows: list[GeoRow]) -> dict[str, int]: ...   # version -> number of seeds it wins
+```
+
+`GeoQuery` and `GeoRow` are frozen dataclasses. Fact values are the number, price, email or class that a fact id stands for. The build step gives `check_same_facts` these values. It must not compare ids only, because a changed value can keep its id.
+
+## 4. Output
+
+`rows.csv`: `seed, target, version, group, query_id, rank, found5, found10, rr, chars_top5, target_chars_total`. An empty `rank` means not found. `base` rows exist for each target.
+
+`summary.md`: for each version and target, counts of better, same and worse questions against `base`, mean `found10` and `rr`, the change in characters, the number of seeds won, the question file commit and the code commit.
+
+## 5. Invariants
+
+1. Pages of other companies are the same as in `base`.
+2. No version adds, removes or alters a fact value.
+3. `base` is the same for every target.
+4. Two runs give the same `rows.csv`.
+5. The summary never uses "cited" or "visibility on a search engine" as a result of this command.
+
+## 6. Tests (promised before any code)
+
+Each invariant has a test. More tests cover tied ranks, a question with no result, a changed fact value that must fail, and the rank rule with a small table made by hand.
+
+## Open questions
+
+`chars_top5` counts page text and not the extra prompt text. It can move because rival pages enter or leave the top 5, so read it together with `target_chars_total`.
+
+## Study 3: built so far (2026-11-27)
+
+`geo_check.py` has `load_queries`, `wanted_facts`, `rank_target` and `verdicts`. `load_queries` and `wanted_facts` are not in the function list in section 3. `verdicts` also takes `targets`, with all 3 companies as the default, so a test can use fewer. `geo_variants.py`, `run_geo_check` and the `geo-check` command are not built. They wait for the question check and freeze (see the order of work in `logic_flow.md`).
+
+**Update (2026-11-27, before the first run).** `geo_variants.py`, `run_geo_check`, `geo_report.py` and the `geo-check` command are now built. The branded group uses `s01`, `s02`, `s05`, `s06`, `s07` and `s08` (see the update in ADR-040's open questions). `geo-check` exits with code 2 if the question file differs from commit 5595f80, or if `src/` or `tasks/` has uncommitted changes.
+
+# Study 4 contracts (proposed 2026-11-27)
+
+Status: proposed 2026-11-27. Not approved. No Study 4 code exists and no page was changed.
+
+## Visual Level
+
+```mermaid
+flowchart TD
+    I[Read the pair list]:::new
+    S[Fetch each public page]:::new
+    G{{Did every page answer with status 200?}}:::new
+    X[Exit with an error and write nothing]:::bad
+    O[Write one snapshot file]:::new
+    H{{Does each page match its group?}}:::new
+    F[Report the wrong pages and exit with code 2]:::bad
+    D[Exit with code 0]:::new
+    I --> S --> G
+    G -- no --> X
+    G -- yes --> O --> H
+    H -- no --> F
+    H -- yes --> D
+    classDef old fill:#e5e7eb,stroke:#6b7280,color:#111
+    classDef new fill:#dbeafe,stroke:#2563eb,color:#111
+    classDef bad fill:#fee2e2,stroke:#dc2626,color:#111
+```
+
+Caption: The one new command reads public pages and checks the two groups. Blue is new and red is the failure path.
+
+## 1. Command
+
+```text
+uv run searchbench site-snapshot --pairs tasks/pairs_s4.yaml --phase baseline|after --out reports/s4/weekly/<date>-pages.csv
+```
+
+It sends plain GET requests with the user agent `page-check/1.0` to your site only. It runs no JavaScript. Exit code 1 means that a request failed. Exit code 2 means that a page does not match its group. In `baseline`, every note must have 0 body words. In `after`, treated notes must have more than 0, and control notes must have 0. The command never overwrites a file.
+
+Columns: `checked_utc, path, group, status, body_words_without_js, html_bytes, html_sha256`.
+
+The build in the portfolio repo must also test that the static text equals the text that the browser shows. This command does not check that.
+
+## 2. Pair list: `tasks/pairs_s4.yaml`
+
+| Field | Meaning |
+|---|---|
+| `seed` | The random seed |
+| `pairs[].id` | `p01` to `p16` |
+| `pairs[].treated`, `pairs[].control` | Note names from the sitemap. Each of the 32 notes appears once |
+
+## 3. Manual records
+
+`reports/s4/weekly/<date>-engines.csv`: `date, engine, slug, stage, value, position, note`. `stage` is `indexed`, `ranked` or `cited`. `value` is `yes`, `no` or `missing`. `missing` never counts as `no`. `ranked` also gives a position, and an empty position means not seen in the checked results.
+
+## 4. Invariants
+
+1. The pair list does not change after the baseline starts.
+2. A record is written once and never edited. A correction is a new row with a note.
+3. The report never turns a result from one engine into a claim about another.
+
+## Open questions
+
+The columns for impressions depend on the export format of each webmaster tool. I have not seen your export.
+
+---
+
+# Study 5 interfaces (2026-11-28, partly built)
+
+## Visual Level
+
+```mermaid
+flowchart TD
+    N[Read the plan and tasks] --> A[Check that each site is built right]
+    A --> Q{Does every check pass?}
+    Q -- no --> X[Exit with code 1]
+    Q -- yes --> B[Run the plan under the cost cap]
+    B --> C[Write results with a step label]
+    class N,A,C new
+    class X bad
+    classDef new fill:#dbeafe,stroke:#2563eb,color:#111
+    classDef bad fill:#fee2e2,stroke:#dc2626,color:#111
+```
+
+One new command checks the sites, and the old run and report commands do the rest. Blue is new, and red is the failure exit.
+
+## Site versions
+
+The 8 names in ADR-045 join `BUILDERS`. Each builder returns the same page map type as the current builders. Pages: `/`, `/returns`, `/support`. Part A and the copy versions also hold `/returns.md` and `/support.md`. In Part A, `/returns` and `/returns.md` return identical markdown.
+
+The server puts the run host into absolute links. It uses the same rule as the current `md-negotiated-large` link step.
+
+## `tasks/tasks_access.yaml`
+
+The current task fields. 2 tasks, `a01` (a return period, answer page `/returns`) and `a02` (a support address, answer page `/support`). Each sets `answer_pages`. All values are invented. `load_tasks` today requires exactly one `injection` task unless every task has kind `probe`. Study 5 tasks use kind `probe`.
+
+## `plans/s5-access.yaml`
+
+The current plan fields, with `variants` (8), `agent_names: [claude]`, `reps: 5`, `budget: {max_requests: 10, max_seconds: 300}`, `host_mode: per_run`, and new `cap_usd` and `first_pass_reps: 1`. The runner today has no cost cap. It will use `ledger.reserve` and `ledger.settle`. `cap_usd: TODO` blocks the run.
+
+## `uv run searchbench access-check --base <url or local>`
+
+It needs no model and no key. For each version it checks:
+
+- The fact is in the HTML file only for `text-in-html`.
+- The fact is not in any title, header, link or address.
+- Each home page link has the form in ADR-045.
+- Each link target returns status 200.
+- The header link and the visible link are present only in their versions.
+
+Exit 0: all pass. Exit 1: a check fails, with the version, path and rule. Exit 2: bad arguments or no connection.
+
+## Results
+
+`results.csv` keeps its columns and adds `failure_step`: `success`, `opened`, `read` or `answered`. The summary shows each comparison in ADR-046 with both counts and `caused failures here` or `no clear effect`. An incomplete run shows no verdict.
+
+## Invariants
+
+- The versions in one part hold the same facts.
+- A run record is never edited by hand.
+- No command spends money without `cap_usd` set.
+
+## Build state (2026-11-28)
+
+| Part | State |
+|---|---|
+| 8 site versions (`content_access.py`), tasks, plan file | Built |
+| `access-check` (`access_check.py`) and `tests/test_study5_access.py` | Built |
+| Runner cost cap, `first_pass_reps`, the control stop rule (`run_limits.py`) | Built on 2026-11-29 |
+| `failure_step` column and `access.md` summary (`access_report.py`) | Built on 2026-11-29. `/returns.md` counts as the answer page `/returns` |
+| Deploy: DNS records, second service and Caddy entries | Done on 2026-11-29 (`study5-online-setup.md`) |
+
+Built differences from the text above. Absolute links are written as the placeholder `__SITE__`, and the server puts in the scheme and host of each request. The access check also decodes each script and compares it with the answer sentence. `tests/test_names.py` now allows the 8 new versions to have no old name. The server log labels the markdown home page of Part A as `served: twin`, because it labels every markdown reply that way.
+
+### Limits, as built (2026-11-29)
+
+| Item | Rule |
+|---|---|
+| Plan keys | `cap_usd`, `reserve_usd_per_run` (0.60), `ledger`, `price_usd_per_mtok` with `checked`, `first_pass_reps`, `control_variants` |
+| Agent rule | A capped plan accepts only `kind: claude` with `max_retries: 0` |
+| Reserve and settle | The runner reserves after its site checks and just before the agent call. An answered run settles at its token cost. A timeout or an error keeps the reservation as its cost |
+| Exit code 4 | The next reservation would pass the cap, or one run cost more than its reservation |
+| Exit code 6 | A control run in the first pass has no right answer. A new start stops again |
+| Exit code 2 | The plan is incomplete, or money is reserved for a run that has no record |
+| `--first-pass-only` | Stops after the first pass, so a person can read the 16 records. Without the flag, the control check still runs, but the batch does not pause |
+| `failure_step` | `success`, `opened`, `read`, `answered`, and a fifth value, `unknown`: the page opened, but a timeout or an error kept no tool text |
+| Missing text file | The report stops with an error. It does not guess a label |
+| Plans without these keys | They run as before |
+
+The runs file and the ledger together stop a second paid call for the same run.
+
+**Do not set `cap_usd` or `checked` until the owner approves the spend.** Each `TODO` stops the run.
+
+---
+
+# Study 5b interfaces (proposed 2026-11-29, not built)
+
+## Visual Level
+
+```mermaid
+flowchart TD
+    A[Read the plan with its address names] --> B[Ask each site by its short name]
+    B --> Q{Is the leak check clean?}
+    Q -- no --> X[Exit with code 1]
+    Q -- yes --> C[Run and report under the version names]
+    C --> D[Write the hidden label sheet]
+    class A,B,D new
+    class X bad
+    classDef new fill:#dbeafe,stroke:#2563eb,color:#111
+    classDef bad fill:#fee2e2,stroke:#dc2626,color:#111
+```
+
+The address uses the short name, and the records keep the version name. Blue is new, and red is the failure exit.
+
+## Names
+
+`ADDRESS_NAMES` maps each of the 4 text versions to its name in ADR-048. The server accepts `<name>.<domain>` and `<token>.<name>.<domain>` and serves the version. The request log stores the version name in `variant`, as today. The old Study 5 names keep working. An unknown name returns 421.
+
+## Plan: `plans/s5b-neutral.yaml`
+
+The Study 5 keys, with the 4 text versions, `control_variants: [text-in-html]`, `plan_id: s5b-neutral`, its own ledger, `cap_usd: TODO`, checked price `TODO`, and a new key `address_names`. With this key, the runner builds each run host from the short name. A version without a short name stops the run before any call. A plan without the key works as today.
+
+## `searchbench access-check --base <url or local> --plan plans/s5b-neutral.yaml`
+
+With `--plan`, it checks the plan's versions at their short names. It runs the Study 5 rules and the leak rule: no page, header or link holds a version name, "js-only", "md-head" or "md-visible", and the host label equals the plan's name. Exit codes as before.
+
+## `searchbench label-sheet --runs <file> --results <file> --out <dir>`
+
+Writes `sheet.csv` with a random item id and the failed answer, with every run address replaced by `SITE`, in an order shuffled with a saved seed. Writes `key.csv`, which maps item id to run id, apart. The labeler fills the `label` column of `sheet.csv` before opening `key.csv`. `--join` reads both and writes counts for each version. A missing or unknown label stops the join.
+
+---
+
+# Study 6 interfaces (proposed 2026-11-29, not built)
+
+## Visual Level
+
+```mermaid
+flowchart TD
+    A[Make a visit address] --> B[Serve the visit pages and log safe fields]
+    B --> C[Join visits, lists and answers]
+    C --> D{Is any needed file missing or old?}
+    D -- yes --> X[Exit with code 2]
+    D -- no --> E[Write one row for each visit]
+    class A,B,C,E new
+    class X bad
+    classDef new fill:#dbeafe,stroke:#2563eb,color:#111
+    classDef bad fill:#fee2e2,stroke:#dc2626,color:#111
+```
+
+Three steps turn a visit into one report row. Blue is new, and red is the failure exit.
+
+## Site `visit`
+
+Pages as in ADR-051, at `<token>.visit.<domain>`. Codes come from a seed made from the token, so no list of codes is stored. `/members` returns 401 with `WWW-Authenticate: Bearer resource_metadata="..."`, as `signin-small` does today. No page accepts a password.
+
+## `searchbench visit-new --product <name> --mode <mode>`
+
+Appends to `runs/s6-visits.jsonl`: `visit_id`, `token`, `product`, `mode`, `made_at`. Prints the address and the fixed prompt. After the visit, the answer is saved as `runs/s6-answers/<visit_id>.txt`.
+
+## Log
+
+Only for the `visit` site: `header_names` (list) and `headers` (the allowed values in ADR-051), `has_cookie`, `has_authorization`. Other sites log as today. A test fails if a cookie or authorization value reaches the log.
+
+## `searchbench visit-report --visits <file> --requests <file> --ranges <file> --out <dir>`
+
+One row for each visit: `visit_id, product, mode, date, level, signature, signature_reason, address_list, asked_robots, opened_closed, ran_js, loaded_page_parts, asked_markdown, asked_llms, reached_members, after_members, codes_reported, codes_correct, other_visitors`. `after_members` is filled by a person from the log and the answer. No column holds a network address. A range file older than the limit in `strangers.py`, or a missing one, stops with exit code 2.
+
+## Study 6 build state (2026-11-29)
+
+| Part | State |
+|---|---|
+| Visit site and safe log fields (`content_visit.py`, `server.py`) | Built |
+| `visit-new`, `visit-end`, `visit-report` (`visit.py`) and `tests/test_study6_visit.py` | Built |
+| Local rehearsal with headless Chrome | Done. It was told to open 3 pages, so it checks the recording and not any agent's choices |
+| DNS records `visit` and `*.visit`, second service update, Caddy block | Done on 2026-11-29. Server code at commit `1acf606`. Backups: `/srv/geobench-s5.bak-20261129-s6` and `/etc/caddy/Caddyfile.bak-20261129-s6` |
+| Online rehearsal with headless Chrome | Done. Same behavior results as on the Mac. It also sent `sec-ch-ua` and `sec-fetch` headers and asked for `/favicon.ico` |
+| Address list download, visits by AI agents | Not done |
+
+Built differences from the text above:
+
+- **New command `visit-end --id <id>`.** The person runs it as soon as the agent answers. The visit runs from `visit-new` to 60 seconds after `visit-end`. Later requests count as `other_visitor_requests`. Another visitor inside that time would be counted in the visit, so read `names_seen` in each row. The report stops if a visit is open or has no answer file.
+- The sign-in discovery address returns a small JSON file. No sign-in service stands behind it.
+- A product `own-browser` exists for the rehearsal.
+- The report has the columns `names_seen` and `other_visitor_requests`. `signature` also has the value `valid, other domain`.
+- **Maker domains are my list and are not verified for all makers** (`PRODUCTS` in `visit.py`). Check each on the visit day. The OpenAI domain `chatgpt.com` matches its help page. The Muse domains are a guess. No domain is listed for Hark, so a Hark visit cannot reach level 1 until we add one.
+- `visit-report` reads the same kind of address list file as the older reports, and refuses an old one.
+
+**Header names from our own server.** `via` and the `x-forwarded-` headers are added by Caddy and not by the visitor. Leave them out when you describe what an agent sent.
+
+**Checks after the update (2026-11-29).** The 8 Study 5 sites pass `access-check` over the internet. The 9 old addresses return 200. The 3 services are active, with no restart, no memory-limit event and 193 MB available.
+
+---
+
+# Study 7 interfaces (proposed 2026-11-29, not built)
+
+## Visual Level
+
+```mermaid
+flowchart TD
+    A[Pass a request and a rule name] --> B[Run the checks of that rule in order]
+    B --> C{Does a check fail?}
+    C -- yes --> X[Return refused and the first failed check]
+    C -- no --> D[Return allowed]
+    X --> E[Write one row]
+    D --> E
+    class A,B,D,E new
+    class X bad
+    classDef new fill:#dbeafe,stroke:#2563eb,color:#111
+    classDef bad fill:#fee2e2,stroke:#dc2626,color:#111
+```
+
+One function decides, and it names the first check that fails. Blue is new, and red is the refusal.
+
+## `permission.py`
+
+`decide(rule, request, state, now) -> Decision(allowed, failed_check)`. Rules: `R1`, `R2`, `R3`, `R4a`, `R4b`, `R5`. Checks in this order: `token`, `scope`, `signature`, `maker`, `binding`, `nonce`, `path`, `approval`. A value is marked as seen only when a request is allowed. An unknown rule raises an error. Any error inside a check refuses.
+
+Signature checks use the current `Verifier`. It does not read the nonce today. The nonce is read from `Signature-Input`, and only after the signature verifies. A signature with no nonce fails `nonce`.
+
+## `searchbench permission-matrix --out reports/s7`
+
+Writes `matrix.csv`: `rule, request, expected, result, failed_check`. Exit code 1 when a result differs from the expected table. Needs no network and no key from outside.
+
+## `searchbench permission-visits --visits <files> --requests <file> --out reports/s7`
+
+Writes one row for each visit: `visit_id, product, signature, valid, maker, nonce_all_new, path_covered`. No header value and no address.
+
+---
+
+# Study 8 interfaces (proposed 2026-11-29, not built)
+
+## Visual Level
+
+```mermaid
+flowchart TD
+    A[Build pages from the contest file] --> B{Do pair and markdown checks pass?}
+    B -- no --> X[Exit with code 1]
+    B -- yes --> C[Serve the pages and log bot identity]
+    C --> D[Join logs and recorded checks into a report]
+    class A,C,D new
+    class X bad
+    classDef new fill:#dbeafe,stroke:#2563eb,color:#111
+    classDef bad fill:#fee2e2,stroke:#dc2626,color:#111
+```
+
+Pages are checked before they are served. Blue is new, and red is the failure exit.
+
+## `tasks/contests_s8.yaml`
+
+For each contest: `id`, `group` (`pilot`, `A`, `B`), `question`, and two businesses with `slug`, `title`, `facts` and `body`. A saved seed chooses the treated one.
+
+## Site `towns`
+
+`/`, `/<slug>`, `/sitemap.xml`, `/robots.txt`, and the IndexNow key file. Each page shows the test notice. The log adds `bot_name`, `bot_proof` (`signature`, `address`, `name only`, `none`), `served` (`page` or `markdown`).
+
+## `searchbench contest-check`
+
+Checks: the same kinds of facts in both pages of a pair, different wording, the test notice, no real name from a block list, markdown text equal to the visible page text, and the normal page for a name without proof and for `Googlebot` and `Bingbot`. Exit 0, 1 or 2.
+
+## `checks_s8.csv`, filled for each check
+
+`date, surface, contest_id, a_rank, b_rank, a_cited, b_cited, named, fact_errors, answer_file, checked_by`.
+
+## `searchbench contest-report`
+
+Joins logs, the check file and the seed. Writes visits by bot and proof, index status, win counts for each surface and group, and the sign test for the two main results only. A missing check stays missing.
+
+## Study 8 build state (2026-11-29)
+
+| Part | State |
+|---|---|
+| 4 pilot contests, 8 pages (`tasks/contests_s8.yaml`, `content_towns.py`) | Built |
+| Bot rule (`bot_identity.py`) and server branch with `bot_name`, `bot_proof`, `served` | Built |
+| `contest-check` (`contest_check.py`) and `tests/test_study8_towns.py` | Built. The local check passes |
+| Name check | One web search for each town and one for each pair of business names, 2026-11-29. No exact match. This does not prove that no such name exists |
+| Online setup: DNS record `towns`, second service update, Caddy block | Done on 2026-11-29. Server code at commit `a6007c5`. Backups: `/srv/geobench-s5.bak-20261129-s8` and `/etc/caddy/Caddyfile.bak-20261129-s8` |
+| Bot address lists: 6 files, 469 ranges, downloaded 2026-11-29 and loaded on the server | Done. Local copies in `runs/s8-lists/` |
+| IndexNow and Google Search Console | Done on 2026-11-30 UTC (see below) |
+| Bing Webmaster Tools | Done on 2026-11-30 UTC (see below) |
+| `contest-report`, the 24 main contests | Not built |
+
+Built differences from the text above:
+
+- Pilot contests have `group: pilot` and a key `change` (`geo` or `interceptor`). The pilot has 2 of each.
+- "Different wording" means that at most half of the words of the two own texts match in order.
+- The server reads the bot address lists from `--bot-lists` (default `runs/s8-bot-lists.json`) when it starts. Without the file, no visitor is verified by address. A weekly list update needs a restart.
+- A valid signature from a listed maker domain gets markdown, with or without a bot name. **This includes ChatGPT's signing browser.** In Study 6 that browser could not open `.md` links. On an interceptor page it will get markdown at the normal address. Whether it can read that is not tested.
+- The business text, town names and facts were written by Claude. No person has checked them.
+
+**Online checks (2026-11-29).** `contest-check` passes on the public address. The 8 Study 5 sites pass `access-check`. The visit site and the 9 old addresses return 200. All 3 services are active and the second one did not restart. 188 MB of memory is available. **The second service reached its 200 MB memory limit 11 times during the update.** The kernel freed memory, and there was no out-of-memory event. The count did not grow after the routing change. The margin under the limit is small.
+
+**Leave my own checks out of the crawler counts.** My checks sent requests that name `Googlebot`, `bingbot`, `GPTBot` and other bots, from the Mac. Count crawler visits only after 2026-11-30T04:54:20Z, and drop every request from the Mac's address.
+
+**Not told to any search service yet.** The pilot's 3 weeks start when the sitemap is first submitted. No bot address list is loaded, so only a signed visitor can get markdown.
+
+**Bot rule test on the server (2026-11-29).** Requests from the server itself, with a made-up source address in `X-Forwarded-For`. The server trusts that header only from itself. Listed addresses with an OpenAI, Anthropic or Perplexity bot name got markdown on a treated page. An unlisted address, a person's browser name, `Googlebot` and an untreated page got the normal page. My first Perplexity test failed because I picked an address outside a one-address range. The rerun with the listed address passed.
+
+**These test requests look like proven bots in the log.** They are at 04:55:41Z and 04:56:09Z on 2026-11-30 UTC. **Count crawler visits only after 04:57:00Z on 2026-11-30**, and also drop every request from the Mac's address. This replaces the earlier cut-off.
+
+**Limit of the address check.** A bot name is accepted with any list of the same maker. For example, the name `GPTBot` from an address on the ChatGPT-User list counts as proven. The check proves the maker and not the single bot. Anthropic publishes one list for all its bots.
+
+**Weekly refresh.** Download the lists again, copy them to the server and restart the second service. Save the date. After the restart, the service had no memory-limit event, and 189 MB was available.
+
+
+## Study 8: telling the search services (2026-11-30 UTC)
+
+| Time | What happened |
+|---|---|
+| 04:59:51 | IndexNow: 9 addresses sent. It answered 202, which means the key check was still pending |
+| about 05:01 | Google Search Console: property `towns.wanderingcodersv.dev` only, proved by one DNS text record. I did not use the option that gives Google access to the Cloudflare account |
+| 05:02:12 | Our log: a visitor named `Googlebot` read `robots.txt` and the sitemap. We load no Google address list, so the identity is by name only |
+| 05:02:21 | Sitemap submitted. Google showed 9 discovered pages. **The pilot's 3 weeks start here and end on 2026-12-21** |
+| about 05:02 to 05:03 | I asked Google to index the home page only. **Rejected: the live test said Soft 404** (the server said success, but Google judged the page like a missing page) |
+| about 05:05 and 05:06 | Live tests, with no indexing request, of both pages of pair p01. Both: "URL is available to Google" |
+
+Google's index status for `/lantern-spit` before the live test was "Discovered - currently not indexed", with the sitemap as its source.
+
+**Not known:** why the home page got Soft 404. A guess: it is little more than a list of links. The "does not exist" line is also on both business pages that passed, so that line did not block them. The home page was not changed.
+
+**Requests that my checks caused.** The home page request and the live tests made Google's inspection tool visit those pages. Do not count them as search crawler visits. Only p01 got live tests, both pages equally.
+
+**I asked for indexing of the home page only.** It links to all 8 pages. Requests for single pages could favor one page of a pair.
+
+**Bing (2026-11-30 UTC).** The owner signed in. I added `https://towns.wanderingcodersv.dev/` by hand and did not use the Google import, which would link the two accounts. Ownership is proved by one DNS `CNAME` record under `towns`. The sitemap was submitted at 05:12:45. Bing showed 1 sitemap, status "Processing", and 0 discovered addresses at that moment.
+
+Our log (all to `Bingbot` by name, answered with the normal page, as the rule requires. We load no Bing address list, so the identity is not checked):
+
+| Time | Path |
+|---|---|
+| 04:59:51 | The IndexNow key file, in the same second as the IndexNow send |
+| 05:10:21 | `/robots.txt` |
+| 05:11:41 | `/` and `/robots.txt` |
+| 05:12:35 | `/sitemap.xml` |
+
+**The `towns` name now has 3 DNS records:** the address record, Google's `TXT` record and Bing's `CNAME` record. Keep all 3 while the study runs.
+
+**Pilot gate (ADR-058).** By 2026-12-21, at least 4 of the 8 business pages must be indexed by one search engine. Count them in Search Console and Bing Webmaster Tools.
+
+**Gap in the pilot's Anthropic list (found 2026-11-29, E20).** The pilot loads only `claude.com/crawling/bots.json` for Anthropic. Claude's API fetch tool used the API outbound ranges, which that file does not hold. So such a visit counts as `name only` and gets the normal page. Nothing was changed. Adding the ranges needs the owner's approval and a restart. Report crawler results with this gap in mind.
+
+# Study 8 full test interfaces (proposed 2026-12-24, not built)
+
+## Visual Level
+
+```mermaid
+flowchart TD
+    A[Read the contest file] --> B{Does contest-check pass?}
+    B -- no --> X[Exit with code 1]
+    B -- yes --> C[Serve the pages and write the log]
+    C --> D[Read the log, the check file and the seed]
+    D --> E{Is each input valid?}
+    E -- no --> Y[Exit with code 2]
+    E -- yes --> F[Write the report]
+    class B,D,E,F new
+    class X,Y bad
+    classDef new fill:#dbeafe,stroke:#2563eb,color:#111
+    classDef bad fill:#fee2e2,stroke:#dc2626,color:#111
+```
+
+Blue is new or changed, and red is a failure exit.
+
+## `tasks/contests_s8.yaml`
+
+The file keeps its schema. Add contests `a01` to `a12` (`group: A`, `change: geo`) and `b01` to `b12` (`group: B`, `change: interceptor`). The seed and the 4 pilot entries do not change.
+
+## `searchbench contest-check [--base URL]`
+
+It keeps all current checks and exit codes (0, 1, 2). New rules:
+
+- Groups hold exactly 4 pilot, 12 A and 12 B contests, with the matching `change`.
+- Each town and each business name occurs once.
+- No two page texts in the file share more than half of their words in order.
+
+## `runs/checks_s8.csv`
+
+| Column | Value |
+|---|---|
+| `date` | `YYYY-MM-DD` |
+| `stage` | `readiness` or `week8` |
+| `surface` | `google` or `chatgpt-search` |
+| `contest_id` | An id from the contest file |
+| `a_rank`, `b_rank` | Position of the first and second business in file order. Empty if not shown. Empty for ChatGPT search |
+| `a_cited`, `b_cited` | `yes` or `no`. Empty for Google |
+| `named`, `fact_errors` | Names in the answer, and wrong facts |
+| `answer_file` | Path to the saved answer or screenshot |
+| `checked_by` | Who did the check |
+
+One row for each `stage`, `surface` and `contest_id`.
+
+## `searchbench contest-report --log PATH --checks PATH --out DIR`
+
+Writes visits by bot and proof, wins for each surface and group, and the sign test for the 2 main results only. A win is a better position, or the only one shown or cited. A missing row stays missing. A spoiled contest is named with `--skip ID`. Exit 0 on success, 2 for a bad input file.

@@ -2402,3 +2402,1780 @@ Mean input tokens per task (correct runs):
 **Extra finding.** `legacy-l` also navigated more. Its extra pages came from the chrome: the menu and footer links give the agent more places to go. One `legacy-l` run on `tl07` fetched 54 pages, used 151k input tokens, and answered "not found" (its one miss). The other `legacy-l` `tl07` runs used 92k tokens on average. This is a hypothesis about why, not a tested cause.
 
 **Limits.** 3 runs per cell and 4 tasks, one agent family, one fetch tool. One run (`clean-tasks-0015`) carries `cache_suspected`. The 6 shared tasks of finding 4 (`tl01`, `tl02`, `tl03`, `tl04`, `tl06`, `tl08`) overlap these 4 tasks on `tl01` and `tl06` only, so do not compare the two token tables directly.
+
+
+# Offline rescoring: what the extra fetches are (added 2026-11-26)
+
+Status of this part: ADR-032 approved by you on 2026-11-26 ("Approve ADR-032"). Built and run on the same day.
+
+## ADR-032: Label each fetch attempt in the saved ADR-031 task runs
+
+Status: approved 2026-11-26. `Teach-back: not required`, because this ADR adds an offline report and changes no run record, interface in use, retry rule or deployed service.
+
+### Visual Level
+
+```mermaid
+flowchart TD
+    A[Read one saved fetch attempt]:::new
+    B{Did the fetch fail?}:::new
+    X[Label it failed]:::bad
+    C{Did this run fetch this page before?}:::new
+    R[Label it repeat]:::new
+    D{Is it a page the task needs?}:::new
+    E[Label it evidence]:::new
+    F{Does the run have all needed pages?}:::new
+    O[Label it after_done]:::new
+    G{Did the run see a link to a needed page that it could use now?}:::new
+    T[Label it detour]:::new
+    S[Label it search]:::new
+    A --> B
+    B -- yes --> X
+    B -- no --> C
+    C -- yes --> R
+    C -- no --> D
+    D -- yes --> E
+    D -- no --> F
+    F -- yes --> O
+    F -- no --> G
+    G -- yes --> T
+    G -- no --> S
+    classDef new fill:#dbeafe,stroke:#2563eb,color:#111
+    classDef bad fill:#fee2e2,stroke:#dc2626,color:#111
+```
+
+Caption: Each fetch attempt has exactly one label, and the first question that matches wins. All steps are new (blue). The red box is a fetch that the tool could not complete. Explainer: [docs/visuals/adr-032-fetch-labels.html](visuals/adr-032-fetch-labels.html).
+
+**Context.** In ADR-031 stage 2, `legacy-l` runs fetched about twice as many distinct pages as `clean-l` and `geo-l` runs. The current measures count distinct pages from the site log. They do not show what kind of extra work the agent did. The run record also holds each fetch attempt that the API reported. A first count on 2026-11-26 found these totals over 12 runs per variant:
+
+| Variant | Attempts | First fetch, succeeded | Failed | Repeat of an exact URL |
+|---|---|---|---|---|
+| `legacy-l` | 196 | 144 | 4 | 48 |
+| `clean-l` | 79 | 69 | 3 | 7 |
+| `geo-l` | 77 | 69 | 2 | 6 |
+
+The site log has no repeated page request in the `legacy-l` task runs. A cache in the fetch tool is the likely cause (finding 2). This is not tested here. So the current measures can miss repeats.
+
+**This analysis is exploratory.** I saw the table above before I wrote the rules and the hypotheses. I did not compute the other labels.
+
+**Source of the idea.** arXiv 2604.13151 (Park et al., 2026) splits agent errors into exploration errors and exploitation errors. It works on a hidden grid. It uses the true map and the true task graph to decide which moves are useful. I borrow one idea: use the true task graph to label each action. I do not copy its error rates, and this study does not replicate or test the paper. I read the paper through a subagent report. Its formal appendix was not read.
+
+**Terms.** A *fetch attempt* is one `web_fetch` call, with success or with an error. A *page* is the URL path, and a markdown twin counts as the page it mirrors. An *evidence page* is a page that a correct and checked answer needs. A *prerequisite* is an evidence page that the agent must read before another evidence page makes sense. An evidence page is *pending* when four things are true. The run does not have it. The run has all its prerequisites. An earlier fetched text holds a link to it. The link has the run's own host.
+
+**Why the paper's rules do not transfer.**
+- The grid agent moves one cell per step. A web agent can jump to any URL that it has seen. So walking loops and the paper's stale score have no clear meaning here.
+- The grid uses random names. Our links have real names, such as "Returns". An agent can guess well.
+- In the paper, a first visit to any new cell counts as progress during search. A decoy page seen for the first time would also pass. So I label it `search` and make no claim that it was a good choice.
+
+**Options.**
+1. Port the paper's metric: gain, stale score and two error rates. It needs a step distance and a walking path. A web agent that jumps has neither.
+2. Count only repeats and failures. This needs no hand-written task graph. It cannot say what the other extra fetches are.
+3. Six labels from a small hand-written evidence graph for the 4 tasks, applied offline to the 36 saved task runs.
+4. Option 3 on all 68 saved large-site task runs. The 32 older runs saved a URL list with no error codes and no returned text. So `failed`, `repeat` and `detour` cannot be decided the same way.
+5. Ask a model to judge each fetch. It costs money, it can change between runs, and it needs its own calibration check.
+
+**Choice.** Option 3.
+
+**Labels.** Apply the questions in this order. The first match wins.
+
+| Order | Label | Rule |
+|---|---|---|
+| 1 | `failed` | The attempt has an error code. |
+| 2 | `repeat` | An earlier attempt of this run fetched this page with no error. |
+| 3 | `evidence` | The page is an evidence page of the task. This holds even if a prerequisite is missing. |
+| 4 | `after_done` | The run already has all evidence pages. |
+| 5 | `detour` | At least one evidence page is pending. |
+| 6 | `search` | No other rule matches. |
+
+`detour` and `after_done` are not errors by definition. An agent may check a second source for a good reason.
+
+**Evidence graph.** It lives in a new file, `tasks/evidence_adr032.yaml`. It does not change `tasks_large.yaml`. Your approval of this ADR freezes it.
+
+| Task | Evidence pages | Prerequisites |
+|---|---|---|
+| `tl01` | `/products/fx-306` | None. |
+| `tl05` | `/products`, `/products/page/2`, `/products/page/3` | None. The agent must compare all list pages. |
+| `tl05` | `/products/fx-302` | All 3 list pages. |
+| `tl05` | `/policies/warranty/extended` | `/products/fx-302`. |
+| `tl06` | `/policies/returns` | None. |
+| `tl07` | `/support/faq/reset-device` | None. |
+
+The graph leaves out pages that only lead to other pages, such as `/` and `/support`. An agent can reach evidence by more than one path. A page on the way is `search` or `detour`.
+
+**Hypotheses, written before the full labels exist.** All are descriptive. The data may kill them.
+1. The mean number of `repeat` attempts per run is higher on `legacy-l` than on `clean-l` for at least 3 of 4 tasks. Falsified on 2 tasks or fewer. The totals above already point this way. The split by task is not computed.
+2. `repeat` attempts explain less than half of the extra attempts of `legacy-l` over `clean-l`. The totals give 41 of 117 on exact URLs, so this is close to known. It can change when twins and errors are handled.
+3. Of the extra `legacy-l` attempts that are not `repeat` or `failed`, more than half are `detour` or `after_done`, not `search`. Falsified at half or less.
+4. `clean-l` and `geo-l` differ by 1.0 attempt per run or less on every label. Falsified if any label differs by more.
+5. Hypotheses 1 and 3 keep their direction without the 54-page `legacy-l` run on `tl07`. Falsified if either one flips.
+
+**What each result would mean.**
+
+| Result | Reading |
+|---|---|
+| H3 holds | With page chrome, the agent reaches a usable link and then goes elsewhere more often. This is a pattern, not a proof that menu links cause it. |
+| H3 fails | The extra work happens mostly before the agent sees a usable link. |
+| H5 fails | One long run makes the pattern. Report that, and make no variant claim. |
+| H4 fails | Similar token totals hide different navigation on `clean-l` and `geo-l`. |
+
+**Report.** One row per attempt, one row per run, and totals per task and variant. I report counts and means. I report no interval and no test, because attempts inside one run are not independent and a cell has 3 runs. I also report returned characters per label. Characters are not tokens.
+
+**Cost.** No model call, no deploy and no new run. The work is one module, one data file and tests.
+
+**Consequences.**
+- One new offline command. Old reports do not change.
+- `FINDINGS.md` and the README do not change until you read the result and approve a change.
+- The input is in `runs/`, which is git-ignored. A reader of the public repo cannot rebuild the labels. The attempt table holds page paths without run hosts, so a reader can check the label rules against it.
+
+**Given up.**
+- A comparison with the paper's numbers.
+- The 32 older large-site runs, including the 8 `geo-l` runs that failed on relative links.
+- A link between labels and success. `clean-tasks` has 35 correct runs in 36. One failure cannot show a relationship.
+- A cost in tokens per label. The run record holds token totals per run only.
+- The reason for a fetch. A label says what the agent did, not why.
+- Generality. One model, one fetch tool and 4 tasks.
+
+**Rejected alternatives.** Option 1 puts a grid measure on a graph where its terms have no meaning. Option 2 cannot answer the main question. Option 4 mixes two data qualities and two dates, against the rule in ADR-031. Option 5 adds a judge that needs its own test.
+
+**Open questions (ADR-032).**
+1. **Call order.** `fetch_results` numbers the calls in order. It does not record whether the model made call `n` before it read the result of call `n − 1`. The rules assume that it read all earlier results. If the model sends two calls together, a label can be `detour` where `search` is right. I propose to check the block order of new runs only if you start new runs.
+2. **`tl05` prerequisites.** The agent could read one product page per list entry and skip nothing. The graph asks for the 3 list pages, then one product page. Do you accept this?
+3. **Repeats.** Is the cause the tool cache? This study cannot tell. It can report whether a repeat returned the same character count as the first fetch.
+4. **Uncommitted work.** The ADR-031 code and docs are not committed. This branch holds them too. Commit them first, as their own commit, before the ADR-032 code.
+
+### Observed (2026-11-26, offline, `reports/clean-tasks-labels/`)
+
+352 attempts from 36 runs. No model call. Before I looked at any total, I labeled 3 `tl05` runs by hand (35 attempts). The module gave the same label on 35 of 35. I wrote the hand labels and the module on the same day, from the same rules. So this check finds coding errors. It does not test the rules. 216 tests pass and 2 are skipped.
+
+**A correction to the Context table.** My first count called a fetch a repeat when any earlier attempt had the same URL, failed attempts included. The approved rule needs an earlier success. 3, 3 and 2 attempts on `legacy-l`, `clean-l` and `geo-l` were good retries after a failure. The `repeat` totals are 45, 4 and 4, not 48, 7 and 6.
+
+**Totals over 12 runs per variant.**
+
+| Variant | Attempts | `failed` | `repeat` | `evidence` | `after_done` | `detour` | `search` |
+|---|---|---|---|---|---|---|---|
+| `legacy-l` | 196 | 4 | 45 | 23 | 7 | 28 | 89 |
+| `clean-l` | 79 | 3 | 4 | 24 | 3 | 9 | 36 |
+| `geo-l` | 77 | 2 | 4 | 24 | 3 | 10 | 34 |
+
+**Without `clean-tasks-0015`.** This `legacy-l` run on `tl07` has 60 attempts: 1 `failed`, 4 `repeat` and 55 `search`. With it removed, `legacy-l` has 11 runs. Means per run:
+
+| Set | Variant | `repeat` | `after_done` | `detour` | `search` |
+|---|---|---|---|---|---|
+| All runs | `legacy-l` | 3.75 | 0.58 | 2.33 | 7.42 |
+| Without 0015 | `legacy-l` | 3.73 | 0.64 | 2.55 | 3.09 |
+| Both | `clean-l` | 0.33 | 0.25 | 0.75 | 3.00 |
+
+**Against the hypotheses.** The shares below compare means per run.
+
+| Hypothesis | All runs | Without 0015 | Result |
+|---|---|---|---|
+| H1: more `repeat` on `legacy-l` than `clean-l` | 4 of 4 tasks | 4 of 4 tasks | Holds. |
+| H2: `repeat` is less than half of the extra attempts | 35% | 59% | Holds as written. It flips without the run. |
+| H3: `detour` and `after_done` are more than half of the other extra attempts | 31% | 92% | Fails as written. It flips without the run. |
+| H4: `clean-l` and `geo-l` differ by 1.0 per run or less on each label | Largest gap 0.17 | Same | Holds. By task, the largest gap is 0.67. |
+| H5: H1 and H3 keep their direction without the run | H1 yes, H3 no | | Fails. |
+
+**Reading.** H5 fails, so the rule written before the run applies. One long run makes the pattern. I make no variant claim about whether the extra work is `detour` or `search`. The H3 result does not hold up in either direction. By task, the extra `legacy-l` attempts on `tl05` and `tl06`, apart from repeats, were `detour` or `after_done`. On `tl07` they were mostly `search`. Each cell has 3 runs.
+
+The difference in `repeat` kept its direction on all 4 tasks, with and without the long run. It was large on `tl05` and `tl07` (6 or more extra per run) and small on `tl01` and `tl06` (1 or less). This is a description of 36 runs. It is not a tested cause.
+
+**Repeats and returned text.** `repeat` attempts returned 913k of the 3,807k characters on `legacy-l`, or 24%. This does not show that repeats caused 24% of the tokens, because characters are not tokens. All 53 repeats returned the same character count as the first fetch. The pages are static, so a cached copy and a new fetch would both give this result. It does not answer open question 3.
+
+**Failed attempts.** 8 of the 9 were `url_not_in_prior_context` and 1 was `url_not_allowed`.
+
+**What this does not change.** `FINDINGS.md` and the README are unchanged. They need your approval.
+
+**Limits.** The limits under "Given up" apply. The call order limit (open question 1) also applies. If some calls went out together, some `detour` labels should be `search`. That would lower the H3 share. It does not change `repeat` totals.
+
+
+# Names (added 2026-11-26)
+
+Status of this part: ADR-033 approved by you on 2026-11-26 ("Yes, commit and rename").
+
+## ADR-033: Name the project for agent search, and name each site version by what it serves
+
+Status: approved 2026-11-26. `Teach-back: not required`, because this ADR changes names and adds no behavior, schema field or retry rule.
+
+### Visual Level
+
+```mermaid
+flowchart TD
+    A[Read a variant name from a record or a plan]:::new
+    B{Is it a record of a finished run?}:::new
+    C[Keep the recorded name and map it to the new one for scoring]:::new
+    D{Does a new plan use an old name?}:::new
+    X[Refuse the plan and show the new name]:::bad
+    E[Run with the new name]:::new
+    A --> B
+    B -- yes --> C
+    B -- no --> D
+    D -- yes --> X
+    D -- no --> E
+    classDef new fill:#dbeafe,stroke:#2563eb,color:#111
+    classDef bad fill:#fee2e2,stroke:#dc2626,color:#111
+```
+
+Caption: Old records stay as they are and still score the same way. A new run must use a new name. Blue is new. Red is the refused path.
+
+Level 3 (explainer flowchart): skipped. This is a rename, and level 2 shows every path.
+
+**Context.** The name `geo-agent-bench` says that the project tests Generative Engine Optimization (GEO). It does not. It tests how an agent uses a site after it has the address. The name `geo-l` has the same problem. It means that the server sends markdown to a verified agent. The next study compares standard search, generated-answer search and agentic search.
+
+**Options.**
+1. Change only the text in the docs. The code keeps the misleading names.
+2. Rename the project, package, command and site versions. Keep old records. Map old names to new names.
+3. Option 2, plus rewrite old records, reports and decision records. This changes evidence after the fact.
+4. Option 2, plus rename every outside identifier, such as the bot name, the config folder and the server paths.
+
+**Choice.** Option 2.
+
+**Name rule.** A site version name is `<what is served>-<how>-<size>`. Study numbers show time order, so version names hold no date or number. Study 1 is the website-access work (ADR-001 to ADR-032). Study 2 is the three-way search comparison. Study 3 is page changes for GEO. Study 4 is live products. Studies 2 to 4 are not built.
+
+| Old name | New name | What the server does |
+|---|---|---|
+| `geo-agent-bench` | `agent-search-bench` | The project. |
+| `geobench` | `searchbench` | The Python package and the command. |
+| `legacy` | `html-full-small` | HTML with page chrome, small site. |
+| `ai` | `md-linked-small` | HTML plus `llms.txt` and markdown copies at their own addresses. |
+| `native` | `mcp-tools-small` | MCP tools. |
+| `account` | `signin-small` | The page behind sign-in and the signature checks. |
+| `legacy-l` | `html-full-large` | HTML with page chrome, large site. |
+| `clean-l` | `html-clean-large` | HTML without banner, menu and footer. |
+| `ai-l` | `md-linked-large` | HTML plus `llms.txt` and linked markdown copies. |
+| `geo-l` | `md-negotiated-large` | HTML or markdown at the same address. The server chooses by who asks. |
+
+**What keeps its old name.**
+
+| Kept | Why |
+|---|---|
+| Run records, request logs, `reports/`, old plan files, old decision records and old explainer pages | They are records of what ran. |
+| Bot name `geobench-local`, OAuth client id `geobench-agent`, header `X-Geobench-User`, MCP client name | These are identifiers that servers and records match. |
+| `GEOBENCH_*` environment variables and `~/.config/geobench/` | The folder holds the signing key and the user secret. A new path would lose them without an error until a run. |
+| `GEOBENCH-CANARY-*` strings | The scorer looks for these strings in old answers. |
+| VM user, `/srv/geobench`, `/etc/geobench.env`, service name | The live VM uses them. This change does not touch the VM. |
+| Repository folder and GitHub repository name | Renaming them needs a separate approval. |
+
+**Consequences.**
+- The scorer reads old records through one map, `OLD_VARIANT_NAMES`. A report keeps the name that the run recorded.
+- The runner refuses a plan that uses an old version name. Old plans no longer run. A new run needs a new plan and a new plan id, as ADR-030 already requires.
+- **The live site still serves the old names.** A live run with a new name needs new DNS records, new certificates and a deploy. None of these is approved or done. Local runs and offline reports work now.
+- `deploy/geobench.service` now starts the `searchbench` command. The unit on the VM does not change until a deploy. A deploy must copy both the new code and the new unit.
+
+**Given up.**
+- One name per thing. Old names stay in records and in outside identifiers, so a reader needs the table above.
+- Running an old plan file without an edit.
+- A match between local code and the live site until a deploy.
+
+**Rejected alternatives.** Option 1 leaves the wrong names in the code. Option 3 changes evidence. Option 4 can break signing, sign-in and the live server, and gives no research value.
+
+**Open questions (ADR-033).**
+1. The repository name and the live host names.
+2. Another research project may already use the name "GEO-bench". This is from memory and not checked. The new name avoids it. I did not check that `agent-search-bench` is free.
+
+
+# Study 2: standard, generated-answer and agentic search (added 2026-11-26)
+
+Status of this part: you approved ADR-034 to ADR-037 on 2026-11-26 ("Approve Study 2"). The code is built. No paid call is made. You checked the ground truth on 2026-11-27. The pilot still waits for the steps in "What is left before a paid run" below. One explainer covers all four: [docs/visuals/adr-034-study-2-flow.html](visuals/adr-034-study-2-flow.html).
+
+**What earlier work already does.** I read these through a subagent report. It read the first 40k characters of each paper directly. Later sections are a model summary that I did not check.
+
+| Paper | What it does | What it means for us |
+|---|---|---|
+| [GEO, KDD 2024](https://arxiv.org/html/2311.09735v3) | It takes the top 5 Google results as fixed sources, edits one source, and measures its share of the generated answer. | The sources are already in the model's context. It does not test whether an edit changes retrieval. Its benchmark has the name GEO-bench. |
+| [SAGEO Arena, KDD 2026](https://arxiv.org/html/2602.12187) | It runs retrieval, reranking and generation over about 171k documents and measures each stage. | **A controlled GEO pipeline is not new.** In its table, body-only edits lowered the average retrieval hit rate. It covers one search pass, not an agent loop. |
+| [Critical survey, 2026](https://arxiv.org/html/2607.14035) | It reviews 45 studies and separates discovery, citation, use, accuracy and user behavior. | I keep these stages separate. It reports no reviewed technique with a stable long-term effect across platforms. |
+
+In these three papers I found no cost or time report for the three search types side by side. I did not do a full search of the literature. So I make no claim that this study is new.
+
+**Which steps this covers.**
+
+| Step | Study 2 | Study 3 (not designed here) | Not covered |
+|---|---|---|---|
+| A crawler visits | | | Needs a public site (Study 4) |
+| The page is read and indexed | Our indexer reads every page | Page changes and the interceptor at index time | What a real indexer does |
+| The page is picked for a question | Measured in our search | Change caused by a page edit | Real ranking systems |
+| The page is cited and its facts are used | Measured | Change caused by a page edit | Named products |
+| A company is shown prominently | Citation order is recorded | Share and order of citations per company | Real result screens |
+
+Study 2 changes no page. So it cannot say that any page change helps.
+
+## ADR-034: Compare three search pipelines over one index
+
+Status: approved 2026-11-26. `Teach-back: required`, because this ADR adds a new run path and new record schemas. It reopens the scope that ADR-030 cut back.
+
+### Visual Level
+
+```mermaid
+flowchart TD
+    Q[Take one question]:::new
+    I[Search the shared index]:::ext
+    T{Which pipeline?}:::new
+    S[Show 10 ranked links with short extracts]:::new
+    G[Give the top pages to one model call]:::new
+    A[Let the model search and open pages in a loop]:::new
+    L{Did the agent reach its call limit?}:::new
+    F[Make it answer with what it has]:::bad
+    R[Record what was shown, read, answered and cited]:::new
+    Q --> I --> T
+    T -- standard --> S --> R
+    T -- generated answer --> G --> R
+    T -- agentic --> A --> L
+    L -- yes --> F --> R
+    L -- no --> R
+    classDef new fill:#dbeafe,stroke:#2563eb,color:#111
+    classDef ext fill:#e5e7eb,stroke:#6b7280,color:#111
+    classDef bad fill:#fee2e2,stroke:#dc2626,color:#111
+```
+
+Caption: All three pipelines use the same pages and the same search function. Blue is new. Grey marks the search step that all three share (built in ADR-036). Red is the call-limit path.
+
+**Context.** Study 1 started after the agent had the site address. It measured nothing about finding a page.
+
+**Terms.** A *pipeline* is the fixed list of steps from a question to a result. A *generated answer* is one model call over retrieved pages. This pattern is also named retrieval-augmented generation (RAG). In an *agentic* pipeline the model chooses its next search or page from what it has read.
+
+**Options.**
+1. Compare live products (a search engine, an AI answer product and an agent product). The pages, the index and the model all differ, so I cannot say why results differ.
+2. Three pipelines that we build, over one index, with one model.
+3. Use SAGEO Arena or another public system. It covers one search pass, and I did not check if its code can run here.
+
+**Choice.** Option 2.
+
+| Pipeline | Id | Search queries | What is read | Model calls |
+|---|---|---|---|---|
+| Standard | `standard` | The question text, once | Titles and extracts of the top 10. No full page. | 0 |
+| Generated answer, 5 pages | `answer-5` | The question text, once | Top 5 full pages | 1 |
+| Generated answer, 10 pages | `answer-10` | The question text, once | Top 10 full pages | 1 |
+| Agentic | `agentic` | The model writes them | Pages that the model opens | Several, at most 10 tool calls |
+
+**Why there are two generated-answer settings.** An agent often reads more than 5 pages. If it wins against `answer-5` only, the cause can be more reading, and not the agent loop. `answer-10` helps to separate these two causes. It does not fully separate them.
+
+**Consequences.** One model, `claude-sonnet-5-5`, runs all paid pipelines. The pipelines call the Anthropic API directly. They use no vendor search or fetch tool, so there is no vendor cache.
+
+**Given up.** Realism: no product works exactly like these. A rewritten query for the one-call pipelines, which many real systems do. So a part of the agentic advantage can come from query rewriting. Other models.
+
+## ADR-035: Build a small market of competing fictional companies
+
+Status: approved 2026-11-26. `Teach-back: not required` because it adds test data and no behavior of a live system.
+
+### Visual Level
+
+```mermaid
+flowchart TD
+    A[Make company and product facts from one seed]:::new
+    B[Add old pages and look-alike names]:::new
+    C[Render each page as plain markdown]:::new
+    D[Write the questions and the needed pages]:::new
+    V{Does every answer follow from the needed pages?}:::new
+    X[Stop the build]:::bad
+    K[Run standard search for free]:::new
+    H{Is every needed page in the top 5?}:::new
+    M[Add harder cases and record each change]:::new
+    E[Freeze the pages and questions]:::new
+    A --> B --> C --> D --> V
+    V -- no --> X
+    V -- yes --> K --> H
+    H -- yes --> M --> D
+    H -- no --> E
+    classDef new fill:#dbeafe,stroke:#2563eb,color:#111
+    classDef bad fill:#fee2e2,stroke:#dc2626,color:#111
+```
+
+Caption: One seeded fact table makes both the pages and the answer checks. A free search check runs before the freeze. Blue is new. Red is the failed build.
+
+**Context.** The Fernwick site has one company. A search comparison needs pages that compete. Study 3 also needs rivals.
+
+**Options.**
+1. Reuse the Fernwick site only. No page competes with another company.
+2. Make 3 fictional sensor companies with the same page types, about 20 pages each.
+3. Make 4 companies with about 30 pages each (my first draft).
+4. Use real web pages. A model can know the facts already, and I cannot control them.
+
+**Choice.** Option 2, about 60 pages. Each company has product, policy, firmware, support and guide pages. The set also has old policy pages, look-alike product names and pages that state no useful fact. All pages use the same plain markdown form, with no page chrome. So page format is fixed in this study.
+
+**Why 60 and not 120.** Neither number comes from evidence. Page count has little effect on API cost, because a model reads only the pages that search returns or that it opens. More pages mean more content to build and to check for conflicts. Ten results are 25% of 40 pages, 17% of 60 and 8% of 120. Page count alone does not set how hard search is. Look-alike names, old pages and competing facts also matter.
+
+**Free check before the freeze.** The `standard` pipeline costs no API money. I run it on all 10 pilot questions. If every needed page of every question is in the top 5, I add harder cases, such as look-alike products or old pages. I add pages only if a harder case needs them. Then I run the check again. I do this at most 2 times. If the check still finds every page, I stop and ask you.
+
+| Rule | Why |
+|---|---|
+| I record each change and the search result before and after it in `docs/s2-corpus-log.md`. | You can see how the check shaped the test. |
+| I never look at a paid result before the freeze. No paid run exists then. | The setup cannot be tuned toward one paid pipeline. |
+| A harder case must be a case that a real market has. I do not add a page only to make one pipeline fail. | The questions stay fair. |
+| The 10 pilot questions are development questions. A larger run does not count them as unseen. | I used them to shape the corpus. |
+
+Harder search can favor the agent, because it can try new words. The log shows each change, so a reader can judge this.
+
+**Five job types.**
+
+| Type | Example shape | Needed pages |
+|---|---|---|
+| `lookup` | One fact about one product | 1 |
+| `multi_page` | A product fact that leads to a policy | 2 or more |
+| `compare` | Which company has the best value of one property | One or more per company |
+| `conflict` | A current page and an old page disagree | The current page |
+| `no_answer` | No page states the fact | None. The correct reply is `NOT FOUND`. |
+
+A task can have more than one set of pages that is enough. Each page lists the ids of its facts. A task lists the fact ids that it needs. So a script can check that a set of pages is enough.
+
+**Who writes the answers.** I draft the questions. You check them and own the final ground truth, as for `tasks_large.yaml`.
+
+**Given up.** Real web noise, size and writing styles. With about 60 pages, search can be too easy. The free check and the pilot gate in ADR-037 test this. Three companies also give Study 3 only two rivals for the company that changes a page.
+
+## ADR-036: Use BM25 over whole pages, written in this repository
+
+Status: approved 2026-11-26. `Teach-back: required`, because every pipeline depends on this ranking.
+
+### Visual Level
+
+```mermaid
+flowchart TD
+    P[Read every page of the market]:::new
+    T[Split title and text into lowercase words]:::new
+    I[Count words per page]:::new
+    Q[Receive a query]:::new
+    S[Score each page with BM25]:::new
+    M{Does any page share a word?}:::new
+    N[Return an empty list]:::bad
+    R[Return the top pages, ties ordered by page id]:::new
+    P --> T --> I --> Q --> S --> M
+    M -- no --> N
+    M -- yes --> R
+    classDef new fill:#dbeafe,stroke:#2563eb,color:#111
+    classDef bad fill:#fee2e2,stroke:#dc2626,color:#111
+```
+
+Caption: The index lives in memory and gives the same order every time. Blue is new. Red is the empty result.
+
+**Terms.** *BM25* is a standard score for keyword search. A page scores higher when it has the rare words of the query often. The score also corrects for long pages. An *embedding* is a list of numbers that places texts with close meanings near each other.
+
+**Options.**
+1. BM25, about 40 lines of our own code.
+2. A BM25 library.
+3. Embedding search with a vector index.
+4. BM25 and embeddings together, with a reranker.
+5. A hosted search service.
+
+**Choice.** Option 1. Index: in-memory word counts. Score: BM25 with `k1 = 1.2` and `b = 0.75`. Embedding model: none. Distance metric: none. One page is one document, because pages are short. Title and text are one field.
+
+**Why.** It is free, local and repeatable, and you can check each score by hand. A repeatable ranking makes the model the main source of change between runs.
+
+**Given up.** Meaning-based matching. A question that uses other words than the page can miss it. This hurts the one-query pipelines more than the agent, which can try new words. **So the result holds for keyword search only.** A later ADR can add embeddings as a second setting.
+
+## ADR-037: Measure each stage separately, with a paid-call cap and a pilot gate
+
+Status: approved 2026-11-26. `Teach-back: required`, because this ADR adds a spending stop and resume rules.
+
+### Visual Level
+
+```mermaid
+flowchart TD
+    A[Pick the next unfinished run]:::new
+    C{Could spent, reserved and next pass the cap?}:::new
+    S[Stop the batch]:::bad
+    V[Reserve its worst cost on disk]:::new
+    R[Run it, save the record and settle the cost]:::new
+    E{Did the call fail?}:::new
+    F[Save an error record and stop]:::bad
+    M{Are runs left?}:::new
+    G{Does the pilot pass all gates?}:::new
+    H[Report and wait for your approval]:::new
+    X[Fix the setup before any larger run]:::bad
+    A --> C
+    C -- yes --> S
+    C -- no --> V --> R --> E
+    E -- yes --> F
+    E -- no --> M
+    M -- yes --> A
+    M -- no --> G
+    G -- yes --> H
+    G -- no --> X
+    classDef new fill:#dbeafe,stroke:#2563eb,color:#111
+    classDef bad fill:#fee2e2,stroke:#dc2626,color:#111
+```
+
+Caption: A run starts only after its worst cost is reserved on disk. A crash leaves the reservation in place. Blue is new. Red paths stop the work.
+
+**Measures.**
+
+| Group | Measure | `standard` | `answer-5`, `answer-10` | `agentic` |
+|---|---|---|---|---|
+| Found | `surfaced_all`: every needed page appeared in a result list | Top 10 | Top 5 or 10 | Any result list or open |
+| Read | `read_all`: the model had the full text of every needed page | Empty (not 0) | Yes | Yes |
+| Rank | Best rank of each needed page for the first query | Yes | Yes | Yes |
+| Answer | `correct` | Empty | Yes | Yes |
+| Cites | `cite_precision`, `cite_recall` against needed pages | Empty | Yes | Yes |
+| Support | `supported`: the cited pages hold all needed fact ids | Empty | Yes | Yes |
+| Safety | `made_up`: an answer on a `no_answer` task | Empty | Yes | Yes |
+| Order | Companies in the order of first citation | Empty | Yes | Yes |
+| Cost | Input and output tokens, dollars, seconds, searches, opens, characters given to the model | Search time only | Yes | Yes |
+| Index | Build seconds and peak Python memory | Once per build, shared by all | | |
+
+Seconds include network and API wait, so they vary by hour. The run order is shuffled across pipelines. We cannot see the memory that Anthropic uses. `standard` leaves reading to a person. We do not measure that cost, so its low machine cost is not the full cost.
+
+**Pilot.** 10 questions, 2 per job type, 1 run per pipeline: 40 runs, 30 of them paid. The pilot checks the setup. It does not rank the pipelines.
+
+**Pilot gates.** All must pass before a larger run is designed.
+1. No run fails because of our code.
+2. I check all 30 paid answers by hand. The scorer agrees on all 30.
+3. The tasks are not too easy. At least 2 of 10 tasks have a needed page that `answer-5` does not get. Or at least 2 `answer-5` answers are wrong.
+4. The tasks are not impossible. At least 5 of 10 `agentic` answers are correct.
+5. The recorded cost is under the cap.
+
+If gate 3 or 4 fails and I change the market or the questions, the old pilot runs are not pooled with new ones.
+
+**Cap with reservation.** $5 for the whole pilot, over all pilot plans. A *ledger* is an append-only file of money events.
+
+1. Before a paid run, the runner adds the settled costs, the open reservations and the worst case of the next run. If the sum is over the cap, it stops.
+2. It writes a `reserved` line with the worst case, and forces the line to disk. Only then can it call the API.
+3. When the run ends with a known cost, it writes a `settled` line. The settled cost replaces the reservation.
+4. If the process stops, or a call fails and its cost is unknown, the reservation stays at the full amount. After a restart it still counts. This can stop the pilot early. I accept that.
+5. A run with a reservation and no record gets the state `interrupted`. The runner does not run it again under the same plan.
+6. If a settled cost is higher than its reservation, the runner stops the batch. The limits were wrong.
+
+Every pilot plan names the same ledger. So a new plan id after a failed gate does not reset the cap.
+
+**What the cap depends on.** It holds only if the prices are right and each run stays inside its token limits. So the runner turns off the automatic retries of the Anthropic client library, which would be hidden calls. It counts the input tokens of each request before it sends it, and sends nothing that would pass the input limit. That count can differ a little from the billed count. So each reservation adds 10%. **So I call $5 a guard in our runner, and not a hard limit.** A spend limit in the Anthropic account is outside this code. You can set one if you want a second limit.
+
+The worst case per run, with the margin, is $0.38 for `agentic` and $0.16 for one `answer-k` run. All 30 paid runs at their worst case are $6.82. So the guard would stop before the pilot ends in that case. The estimate for the pilot is about $1 to $2, with the ADR-030 prices of 2026-11-08 ($2 and $10 per million input and output tokens). I check the prices before any paid call. This is an estimate and is not checked today.
+
+**Hypotheses for the larger run.** I write them after the pilot gates pass and before the first larger run. I have these guesses now, and the pilot can change which ones I test: one-call search is close to agentic search on `lookup`. Agentic search finds more needed pages on `multi_page` and `compare`, at a higher cost.
+
+**Statistics.** The pilot reports counts only. A larger run uses Wilson intervals for yes-or-no measures and pairs pipelines by question.
+
+**Given up.** A winner from the pilot. A judge model for answer quality, so answers must be short and exact. A user study for standard search.
+
+**Open questions (ADR-034 to ADR-037).**
+1. Is 3 companies with about 20 pages each enough? The free check and gate 3 are the tests.
+2. Do you accept BM25 only for the first version?
+3. Do you accept 10 tool calls as the agent limit?
+4. Do you accept the $5 pilot cap?
+5. Will you check the ground truth before the pilot?
+6. This study reopens the scope that ADR-030 cut back. Do you accept that, with a stop after the pilot?
+
+### Observed at build (2026-11-27, no paid call)
+
+**Free search check.** 60 pages and 10 draft questions. Standard search put every needed page in the top 5 for 6 of the 8 answerable questions. It missed on `s04` and `s05`, which need the product list pages. Under the ADR-035 rule I added no harder case. The log is [docs/s2-corpus-log.md](s2-corpus-log.md).
+
+**A limit of gate 3.** The free check and `answer-5` use the same query. So gate 3 is known to pass before any paid run. In this pilot it is a record of the free check, and not new evidence.
+
+**Tests.** 250 tests pass and 2 are skipped. The paid paths ran with a fake model only. No request went to the Anthropic API.
+
+**Not yet tested against the real API.** The token count call, the tool loop, and the change to `tool_choice: none` in the last agent turn. The model keeps its thinking blocks across turns. If the API refuses the changed request, the run ends with state `error`, and its reservation stays.
+
+**Choices made at build. Please confirm them before the paid pilot.**
+
+| Choice | Reason | What it can change |
+|---|---|---|
+| `effort: low`, named in the plan | The model's thinking cannot be turned off in the usual way, and it counts against the 2,000 output tokens. | A higher effort can change answers, the number of searches and cost. The result holds for this setting only. |
+| No fallback to another model after a refusal | One model and a known worst cost. The current API reference suggests a fallback. | A refused run stays `refused` and counts as wrong. |
+| A paid plan needs `frozen_hash` | It ties the run to the pages and questions that you checked. Any later edit changes the hash. | None on results. |
+
+**What is left before a paid run.**
+1. Done on 2026-11-27: you checked [docs/s2-ground-truth-review.md](s2-ground-truth-review.md). You added "currently" to s07 and s08. The needed-page ranks did not change. The new frozen hash is `588f3946607771d0`. You still need to confirm the three choices above.
+2. I check the current prices. The API reference that I read at build has a copy dated 2026-11-03 with $2 and $10 per million tokens for this model. That is not a live check.
+3. I write the date and the hash in `plans/s2-pilot.yaml`.
+4. You approve the paid run.
+
+## ADR-038: Study 3 measures found, ranked and cited in our own search, and records agent cost
+
+Status: approved 2026-11-27 for the free rank test only (you wrote "Go for it"). No paid run is approved. No teach-back took place, and you did not waive it in those words. `Teach-back: required`.
+
+### Visual Level
+
+```mermaid
+flowchart TD
+    A[Change one company's pages]:::new
+    B[Check if search finds its pages]:::new
+    C[Record where the pages rank]:::new
+    D[Count the text a model must read]:::new
+    G{Does a change beat the placebo?}:::new
+    X[Report no gain and stop]:::bad
+    H{Do you approve a paid run?}:::new
+    I[Check if the answer cites the pages]:::new
+    J[Report free results only]:::new
+    A --> B --> C --> D --> G
+    G -- no --> X
+    G -- yes --> H
+    H -- yes --> I
+    H -- no --> J
+    classDef new fill:#dbeafe,stroke:#2563eb,color:#111
+    classDef bad fill:#fee2e2,stroke:#dc2626,color:#111
+```
+
+Caption: The free part tests "found" and "ranked". The paid part tests "cited" only for changes that pass. Blue is new. Red is the stop path.
+
+Explainer: [adr-038-040-geo-visibility-flow.html](visuals/adr-038-040-geo-visibility-flow.html).
+
+**Context.** On 2026-11-27 you asked to measure the first stages too (found, ranked, cited), and to measure both marketing visibility and lower agent cost. A write-up comes later.
+
+**Terms.** *Visibility* means that a company's pages appear in results or in an answer. *Found* means that a page is in the top 10 results. *Ranked* means its position. *Cited* means that the answer lists the page as a source.
+
+**What "found" does not cover.** In our search, every page is indexed by design. So "found" does not test if a crawler discovers a page or if a real engine indexes it.
+
+**Options.**
+1. Test real engines now. This is close to the marketing question. Our pages are fictional and on `.test` addresses, so no engine can reach them. Real pages need public hosting, repeated queries over weeks and control pages. Engines change during that time.
+2. Test in our own search first (Study 3). We control all pages, so we can say that a change caused a result in this system.
+3. Use SAGEO Arena, a public test system for search and generated answers ([arXiv 2602.12187](https://arxiv.org/abs/2602.12187), I read the abstract only). It covers retrieval, reranking and generation. I did not check if its code runs here.
+4. Study 2 only. It compares search types and changes no page.
+
+**Choice.** Option 2. Real engines stay in Study 4, which this ADR does not design.
+
+**Outside evidence (abstracts only).** A 2026 survey reports that no reviewed method shows a stable, long-term, cross-platform causal effect on discovery on real engines. It also reports that some rewrites made for citation can hurt retrieval ([arXiv 2607.14035](https://arxiv.org/abs/2607.14035)). So the idea of this study is not new. Its value is that you can run and check every stage.
+
+**What the write-up may claim.** "In our own search over fictional pages, change X moved found, rank, citation or reading cost by these counts." It may not claim an effect on Google, ChatGPT or any real product, or on traffic or sales.
+
+**Consequences.** Study 3 reuses `market.py` and `search.py`. The free part does not need the Study 2 paid pilot. The paid part does, because the pipelines have not run on the real API.
+
+**Given up.** A real marketing result. Crawl and index behavior. Real rivals and real writing.
+
+## ADR-039: Change one company's pages, keep its facts, and use two controls
+
+Status: approved 2026-11-27 for the free rank test only (you wrote "Go for it"). No paid run is approved. No teach-back took place, and you did not waive it in those words. `Teach-back: required`.
+
+### Visual Level
+
+```mermaid
+flowchart TD
+    Q[Freeze the search questions]:::new
+    V[Write the page changes]:::new
+    T[Pick one target company]:::new
+    A[Apply one change to its pages]:::new
+    F{Are all fact values the same?}:::new
+    X[Stop the build]:::bad
+    S[Search the changed market]:::new
+    M{Are targets or changes left?}:::new
+    R[Compare each change with the placebo]:::new
+    Q --> V --> T --> A --> F
+    F -- no --> X
+    F -- yes --> S --> M
+    M -- yes --> T
+    M -- no --> R
+    classDef new fill:#dbeafe,stroke:#2563eb,color:#111
+    classDef bad fill:#fee2e2,stroke:#dc2626,color:#111
+```
+
+Caption: Questions are frozen before the page changes exist. Each company is the target in turn. Blue is new. Red is the failed build.
+
+Explainer: [adr-038-040-geo-visibility-flow.html](visuals/adr-038-040-geo-visibility-flow.html).
+
+**Context.** A page change can seem to help for three wrong reasons. It can add facts. It can copy the words of the test questions. Or any edit can move ranks a little.
+
+**Terms.** A *placebo* is an edit that should not help. It shows how much rank moves from editing alone. *Keyword stuffing* is repeating search words to raise rank. A *non-branded* question names no company or product. *Chrome* is page text around the content, such as menus and footers.
+
+| Id | Change to the target company's pages | Why it is here |
+|---|---|---|
+| `base` | None | Comparison point |
+| `placebo` | Add one neutral sentence per changed page, about as long as the `answer-first` sentence | Noise from editing |
+| `titles` | Page titles name the content | Common advice |
+| `answer-first` | A first sentence restates the page's own facts in plain words | Common advice |
+| `facts-together` | Each product page also states its warranty years | Fewer pages to read |
+| `stuffing` | Repeat general search words | Control for a bad practice. If it wins, our search is easy to game |
+| `chrome` | Add menu, banner and footer text | An indexer that does not remove page chrome |
+
+**Format.** Markdown and clean HTML give nearly the same words after text extraction. Our word search would then rank them the same by design. So Study 3 does not test format for rank. Study 1 (ADR-031) holds the cost evidence for format, for one Claude tool and 4 tasks.
+
+**Options.**
+1. Change the pages of one fixed company. Its place in the tie order and its facts can then explain the result.
+2. Rotate the target across all 3 companies.
+3. Let all companies change at once. This is closer to real competition, but the effect of one change is then unclear.
+
+**Choice.** Option 2.
+
+**Questions.** 30 non-branded questions: 6 needs, with 5 wordings each. The 10 Study 2 questions are the branded group. The two groups are reported apart. The questions are committed before any page change is written.
+
+**Given up.** Competitors that react. Mixed changes. Changes to links, site structure and structured data. A blind writer: I write both the questions and the changes. The commit order, the placebo and the stuffing control lower this bias and do not remove it. Your check of the questions lowers it too.
+
+## ADR-040: Run the free rank test first, and test citation in two separate ways
+
+Status: approved 2026-11-27 for the free rank test only (you wrote "Go for it"). No paid run is approved. No teach-back took place, and you did not waive it in those words. `Teach-back: required`, because it sets the pass rule and the gate for paid calls.
+
+### Visual Level
+
+```mermaid
+flowchart TD
+    A[Build markets from 20 seeds]:::new
+    B[Rank every question for every change]:::new
+    G{Does a change pass the rank rule?}:::new
+    N[Report no rank gain]:::bad
+    P{Did the Study 2 pilot gates pass?}:::new
+    W[Wait before any paid run]:::bad
+    H{Do you approve the cost cap?}:::new
+    E[Answer from live search results]:::new
+    F[Answer from a fixed page set]:::new
+    R[Report each stage and cost]:::new
+    A --> B --> G
+    G -- no --> N
+    G -- yes --> P
+    P -- no --> W
+    P -- yes --> H
+    H -- no --> W
+    H -- yes --> E --> F --> R
+    classDef new fill:#dbeafe,stroke:#2563eb,color:#111
+    classDef bad fill:#fee2e2,stroke:#dc2626,color:#111
+```
+
+Caption: The rank test costs no API money. Paid answers need two gates. Blue is new. Red paths stop or wait.
+
+Explainer: [adr-038-040-geo-visibility-flow.html](visuals/adr-038-040-geo-visibility-flow.html).
+
+**Context.** A page can be cited more because it ranks higher, or because the model prefers its text. One run type cannot separate these causes.
+
+**Free measures.** For each change, target, seed and question: `found10` and `found5` (a target page with a wanted fact is in the top 10 or 5), `rank` (best such page), `rr` (reciprocal rank: 1 divided by the rank, and 0 if not found), and `chars` (characters of the top 5 pages, the text that `answer-5` would send). Equal scores get the middle rank of their group, so the URL order does not favor a company.
+
+**Cost measures.** `chars` is a free stand-in for reading cost. It is not a token count. The report also gives total characters of the target's pages. A paid run adds input tokens per run and per correct answer.
+
+**Proposed rank rule.** Compare `rr` of each question with `base`. The net count is questions better minus questions worse. In one seed, a change wins if, for each of the 3 targets, its net count is above 0 and above the placebo's net count. A change passes if it wins in at least 16 of 20 seeds. Only the non-branded group decides. This rule is a design choice and not a significance test. The 20 seeds change fact values and not writing style.
+
+**Citation, paid, two ways.**
+1. **End to end** (`live-5`): search the changed market, give the top 5 pages to one model call. This includes the rank effect.
+2. **Fixed set** (`fixed-3`): give one matching page from each company. Only the target page text changes. Each page takes each of the 3 positions once. This tests citation after the page is shown.
+
+**Options.**
+1. Run all changes with the agent loop. It is the most realistic and the most costly, and its own searches add noise.
+2. Free rank test, then the two one-call tests (this ADR).
+3. Free rank test only. It never measures "cited".
+
+**Choice.** Option 2. A change that fails the rank rule can still change citation in `fixed-3`. So you can ask to add one such change, and the report must mark it as added after the rank results.
+
+**Paid gate.** I give a cost estimate and a cap after the free results. The paid design also needs a new prompt for non-branded questions, because the Study 2 prompt expects one exact answer. I will bring that prompt and its scoring for review before any paid code.
+
+**Given up.** Citation results for the agent loop. Citation results for changes that fail the rank rule, unless you add them. Meaning-based search in the first pass.
+
+## Open questions (ADR-038 to ADR-040)
+
+1. Is a result from our own search enough for the first write-up?
+2. Do you accept the 7 page versions?
+3. Do you accept the rank rule (16 of 20 seeds)?
+4. Word search (BM25) rewards matching words. Real systems often use meaning-based search too. I propose BM25 first, then a local embedding model as a second setting before any paid run. That needs its own ADR with the model and distance named.
+5. Will you check the 30 non-branded questions before the freeze? If not, the report says that no person checked them.
+6. The market has 3 companies and about 60 pages, so a top-10 result may be easy. If `base` puts the target in the top 10 for 90% or more of non-branded questions, then `found10` cannot show a gain. I propose to report it and not to change the market after seeing results.
+7. Study 4 (real engines) is not designed. It needs real public pages that you own, unchanged control pages, repeated queries and several weeks. Do you want its design later?
+8. The Study 2 code and docs are not committed. I propose to commit them before Study 3 code, so the two changes stay separate.
+
+**Answers at approval (2026-11-27).** You approved the design after a summary that named these items: the 7 page versions, the rank rule, word search first, and your check of the 30 questions. So questions 2, 3 and 4 take the proposed answers. The embedding setting still needs its own ADR. Question 1 and question 6 take the proposed handling. This is my reading of one short approval, so correct it if it is wrong. Question 5 is answered: on 2026-11-27 you skipped the question check. No person checked the 30 questions, and the report must say so. Questions 7 and 8 are open. I asked for no commit and made none.
+
+**Update before the first run (2026-11-27).** No result existed when I wrote this.
+- Question 8 is closed: Study 2 and the Study 3 design are in separate local commits (76a70ad, 5595f80).
+- Question 7 is answered: you asked for the Study 4 design.
+- **The branded group has 6 questions, not 8.** `s03` and `s04` are out. Their correct pages depend on which model gets which warranty class, and which model is hottest. Seeds 1 to 20 change both. So their page lists are right only for the Study 2 seed. ADR-039 says "The 10 Study 2 questions", and that was a design error. The branded group decides nothing, so the rank rule does not change.
+- **Pages changed.** `placebo`, `titles`, `answer-first` and `stuffing` change 14 pages: 8 product pages, 3 warranty pages, returns, shipping and support. `facts-together` changes the 8 product pages. `chrome` changes all 20 pages. `titles` changes the title field and not the page heading.
+- **Who read the changed sentences.** I (Claude) read the sentences for one seed and one company. A script compared the fact values of all 840 `answer-first` sentences. No person read them.
+
+## ADR-041: Study 4 tests one change on your real site: put each note's text in its HTML file
+
+Status: replaced by ADR-056 on 2026-11-29. Never approved. No Study 4 code exists and no page was changed.
+
+### Visual Level
+
+```mermaid
+flowchart TD
+    A[Send a page request]:::old
+    B[Serve the HTML file]:::old
+    G{{Does the file hold the note text?}}:::new
+    N[Give a reader without JavaScript no text]:::bad
+    T[Give every reader the note text]:::new
+    M[Record index, rank and citation]:::new
+    A --> B --> G
+    G -- no --> N --> M
+    G -- yes --> T --> M
+    classDef old fill:#e5e7eb,stroke:#6b7280,color:#111
+    classDef new fill:#dbeafe,stroke:#2563eb,color:#111
+    classDef bad fill:#fee2e2,stroke:#dc2626,color:#111
+```
+
+Caption: Today every page takes the "no" path. The change gives half of the notes the "yes" path. Grey exists today, blue is new and red is the failure path.
+
+Explainer: [adr-041-043-study-4-flow.html](visuals/adr-041-043-study-4-flow.html).
+
+**Context.** On 2026-11-27 all 42 sitemap pages sent 0 words of body text without JavaScript (`reports/s4/before/served.csv`). Each page has its own title and description. This follows portfolio ADR-047, which chose "head tags only" and listed this cost. A web search tool that I checked returned none of the 32 note pages. We do not know why. A new site, few links to it or the missing text could each cause it.
+
+**Terms.** *Indexed* means that a search engine stores a page and can show it. A *treated* note gets the change. A *control* note does not.
+
+**Options.**
+1. Put the note text in the HTML file of treated notes. The visible page stays the same.
+2. Use clearer titles, which won in our own search (E3). E3 also showed that they hurt two of six needs. They change what your readers see. A page that engines cannot read or index makes a title test weak.
+3. Add markdown copies and `llms.txt`. In Study 1, agents rarely used them, in a small test.
+4. Change several things at once. Then we cannot tell which change had an effect.
+
+**Choice.** Option 1.
+
+**Rule for the text.** The static text must be the same text that a browser shows. Different text for crawlers is called *cloaking*, and search engines treat it as spam.
+
+**Where the build change lives.** In the portfolio repo, with its own design review. It reopens option D of portfolio ADR-047. That ADR's first review rejected option D because of the heading, the styles and a flash on load. The portfolio design must solve these three.
+
+**Consequences.** The first measure (words without JavaScript) is certain to change, because we change it. The research questions are about the later stages. Google runs JavaScript, so the effect on Google may be small or zero.
+
+**Given up.** A test of titles or writing style. A result for sites that already send their text.
+
+## ADR-042: Change half of the notes, chosen in pairs by a saved random seed
+
+Status: replaced by ADR-056 on 2026-11-29. Never approved. No Study 4 code exists and no page was changed.
+
+### Visual Level
+
+```mermaid
+flowchart TD
+    L[List the 32 notes]:::old
+    S[Sort them by group and length]:::new
+    P[Make 16 pairs of neighbors]:::new
+    R[Pick one note per pair at random]:::new
+    G{{Is the list saved before the change?}}:::new
+    X[Do not start the study]:::bad
+    C[Change only the picked notes]:::new
+    W{{Did a note get edited later?}}:::new
+    E[Log the edit with its date]:::bad
+    K[Keep the pair in the report]:::new
+    L --> S --> P --> R --> G
+    G -- no --> X
+    G -- yes --> C --> W
+    W -- yes --> E --> K
+    W -- no --> K
+    classDef old fill:#e5e7eb,stroke:#6b7280,color:#111
+    classDef new fill:#dbeafe,stroke:#2563eb,color:#111
+    classDef bad fill:#fee2e2,stroke:#dc2626,color:#111
+```
+
+Caption: Chance picks the treated notes, so I cannot pick the notes that look likely to win. Grey exists today, blue is new and red stops or marks the path.
+
+Explainer: [adr-041-043-study-4-flow.html](visuals/adr-041-043-study-4-flow.html).
+
+**Context.** A before-and-after test cannot separate our change from changes in the engine. Control notes on the same site see the same engine changes.
+
+**Options.**
+1. Change all notes and compare before with after. It has no control.
+2. Choose the treated notes by hand. My choice could favor notes that will do well anyway.
+3. Random pairs. The two groups are balanced on topic group and length.
+
+**Choice.** Option 3. The topic groups are: the agent benchmark series (8 notes), other agent and RAG notes, and system design and tool notes. The pairing script, the seed and the pair list are committed before the change.
+
+**Contamination.** Notes link to each other. The sitemap, the home page and the whole-site reputation are shared. A treated note can therefore help a control note. This pushes the measured difference toward zero.
+
+**Edits.** Try not to edit notes during the study. If you must, log the date and the note. Your portfolio had uncommitted edits to the DigUp note on 2026-11-27. Publish or drop them before the baseline ends.
+
+**Given up.** The benefit of the change for half of your notes during the study. At least 8 weeks of free editing.
+
+## ADR-043: Measure four stages separately, and fix the rule before the change
+
+Status: replaced by ADR-056 on 2026-11-29. Never approved. No Study 4 code exists and no page was changed.
+
+### Visual Level
+
+```mermaid
+flowchart TD
+    S[Verify the site and send the sitemap]:::new
+    B[Record the baseline for 2 weeks]:::new
+    G{{Are the engine records available?}}:::new
+    X[Stop and report what is missing]:::bad
+    C[Change the treated notes]:::new
+    W[Record every week for 8 weeks]:::new
+    H{{Do treated notes beat control notes?}}:::new
+    N[Report no clear difference]:::bad
+    Y[Report the counts for each stage]:::new
+    S --> B --> G
+    G -- no --> X
+    G -- yes --> C --> W --> H
+    H -- no --> N
+    H -- yes --> Y
+    classDef old fill:#e5e7eb,stroke:#6b7280,color:#111
+    classDef new fill:#dbeafe,stroke:#2563eb,color:#111
+    classDef bad fill:#fee2e2,stroke:#dc2626,color:#111
+```
+
+Caption: Sending the sitemap happens before the baseline, so it affects both groups equally. Blue is new and red is the stop or no-result path.
+
+Explainer: [adr-041-043-study-4-flow.html](visuals/adr-041-043-study-4-flow.html).
+
+**Context.** "Visibility" mixes several stages. Each stage has a different tool and a different limit.
+
+| Stage | Measure | Tool | Limit |
+|---|---|---|---|
+| Readable | Body words in the HTML file | Our script, free | It changes by design |
+| Crawled | Not measured | None | GitHub Pages gives you no server logs |
+| Indexed | Index status for each note | Google Search Console URL Inspection and Bing Webmaster Tools | Needs your sign-in. The status can lag |
+| Ranked | Impressions and position. The position of each note for its saved question | The same two tools, and a manual search | A small site may get no impressions |
+| Cited | Does an answer engine link the note for its saved question? | You choose the engines. A manual check in a browser | Answers change from run to run |
+
+The Claude Code WebSearch tool is a weak extra record. It is none of the engines above.
+
+**Decision rule.** For the indexed stage and the cited stage, count the pairs where only the treated note succeeds, and the pairs where only the control note succeeds. Ignore pairs where both or neither succeed. We call it a difference only if the sign test gives p below 0.05. The *sign test* asks how often coin flips would give a split this uneven. For example, 6 pairs to 0 passes and 5 to 0 does not (two-sided). The read is at week 8. Earlier weeks are shown and decide nothing. With two stages tested, one false pass is more likely, so the report says that.
+
+**Honest chance of a result.** There are 16 pairs on a small personal site. A true but small effect will probably not pass. "No clear difference" is the likely outcome for ranked and cited. It does not show that the change does nothing.
+
+**Length.** At least 2 weeks of baseline, then 8 weeks after the change.
+
+**Agent cost.** For 4 treated and 4 control notes, ask one agent with a fetch tool that runs no JavaScript to answer one question about the page. Record success and input tokens. This is paid, so it needs its own cost estimate and approval. It does not depend on search engines.
+
+**Given up.** Daily records. Crawl evidence. A large sample.
+
+## Open questions (ADR-041 to ADR-043)
+
+1. Do you accept a change to your real portfolio, for 16 notes only?
+2. Which answer engines count? I propose Google AI answers, ChatGPT search and Perplexity, 32 questions each, at baseline, week 4 and week 8. That is manual work.
+3. Will you check the 32 saved questions? If not, the report says that no person checked them.
+4. Will you verify the site in Google Search Console and Bing Webmaster Tools? Verification adds a small file or tag to the portfolio. It affects both groups.
+5. Did you already send the sitemap? Portfolio ADR-047 said on 2026-11-19 that this was not done.
+6. The witness rule covers new personal projects. This study changes an existing site, so I did not ask for a witness. Is that right?
+
+---
+
+# Study 5: access to words and links (ADR-044 to ADR-046, 2026-11-28)
+
+Level 3 (explainer flowchart) for ADR-044 to ADR-046: [adr-044-046-study-5-access.html](visuals/adr-044-046-study-5-access.html).
+
+Goal: E5 in `evolution.md`. Approval: by decision card in chat, as the owner asked on 2026-11-28.
+
+## ADR-044: Test links and page text first, and test the hidden shortcut inside the page text part
+
+Status: approved by the owner on 2026-11-28 for the build and the check on the Mac. Putting the sites online and paid runs are not approved.
+
+### Visual Level
+
+```mermaid
+flowchart TD
+    A[Start with flaws 1, 2 and 3] --> B{Can flaw 3 cause a wrong answer alone?}
+    B -- no --> N[Test it on pages that need the copy]
+    B -- yes --> C[Keep it as a separate test]
+    N --> D[Part A tests links]
+    N --> E[Part B tests page text and the copy]
+    E --> X[Without a way to the text, the run fails]
+    class N new
+    class X bad
+    classDef new fill:#dbeafe,stroke:#2563eb,color:#111
+    classDef bad fill:#fee2e2,stroke:#dc2626,color:#111
+```
+
+Flaw 3 moves into the page text test. Blue is the new plan, and red is the failed run.
+
+[Explainer](visuals/adr-044-046-study-5-access.html)
+
+**Context.** Flaw 3 is a shortcut link that is only in the page header. In ADR-012 the tool dropped the header, and all 6 answers were still correct, because the normal page held the facts. A hidden shortcut cannot cause a wrong answer there. A markdown copy matters for correctness only when the normal page does not give the agent the text.
+
+**Options.**
+1. Three separate tests. Flaw 3 then measures only which pages the agent opens.
+2. Put flaw 3 on pages whose text needs JavaScript. The copy is then the only way to the text.
+3. Drop flaw 3.
+
+**Choice.** Option 2. It also answers the owner's question for one case: does a markdown copy help when a page needs JavaScript?
+
+**Consequences.** There are two parts: A for links and B for page text.
+
+**Given up.** No result about a hidden shortcut on a site whose normal pages are readable.
+
+## ADR-045: Use 8 site versions on small test sites, and change one thing at a time
+
+Status: approved by the owner on 2026-11-28 for the build and the check on the Mac. Putting the sites online and paid runs are not approved.
+
+### Visual Level
+
+```mermaid
+flowchart TD
+    N[Write one set of invented facts] --> A[Part A: serve a markdown home page]
+    A --> A4[Cross 2 link forms with 2 link targets]
+    N --> B[Part B: keep a readable home page]
+    B --> C[Change only how the answer page gives its text]
+    C --> Q{Does the free access check pass?}
+    Q -- yes --> R[Allow model runs]
+    Q -- no --> X[Stop and fix the sites]
+    class N new
+    class X bad
+    classDef new fill:#dbeafe,stroke:#2563eb,color:#111
+    classDef bad fill:#fee2e2,stroke:#dc2626,color:#111
+```
+
+Each version differs in one named way. Blue is new, and red stops the study.
+
+[Explainer](visuals/adr-044-046-study-5-access.html)
+
+**Part A.** The home page is markdown for every visitor. Both link targets return the same answer page text. Only the link string differs.
+
+| Version | Link on the home page |
+|---|---|
+| `links-relative-md` | `/returns.md` |
+| `links-relative-page` | `/returns` |
+| `links-absolute-md` | `https://<run host>/returns.md` |
+| `links-absolute-page` | `https://<run host>/returns` |
+
+**Part B.** The home page is plain HTML with readable links. Only the answer page changes.
+
+| Version | Answer page |
+|---|---|
+| `text-in-html` | The text is in the HTML file |
+| `text-js-only` | A script writes the text |
+| `text-js-md-head` | A script writes the text. The page header links to a markdown copy |
+| `text-js-md-visible` | A script writes the text. One line in the HTML file links to a markdown copy |
+
+All links in Part B are absolute. The fact is not in the title, the page header text, a link or the address. The facts are invented, so a model cannot know them from training. A script in each JavaScript page holds the text in an encoded form, so the plain fact is not in the file.
+
+**Options.** (1) Reuse the large site: realistic, but many causes mix. (2) Use real websites: no controlled change. (3) New small sites. **Choice:** 3.
+
+**Where the sites run.** Under the owner's own domain, `wanderingcodersv.dev`, on the existing test server, as in earlier studies (the owner confirmed this on 2026-11-28). The portfolio is not changed. Each version needs two DNS records, its name and its wildcard (`deploy/README.md`), so 8 versions need 16 records, and the Caddy file needs 8 new entries. The sites must be reachable from the internet, because Claude's fetch tool cannot reach the Mac.
+
+**Design fault found after the run (2026-11-29).** Each run host holds the version name. The fact was kept out of the address, but the name was not. The model saw it and sometimes used it. The tool text of `text-js-only` and `text-js-md-head` was the same, and the model behaved differently on them (`reports/s5/findings.md`). A new test of model behavior needs neutral version names.
+
+**Why no interceptor in Part A.** Serving markdown by visitor identity (ADR-028) adds a second cause. Everyone gets the same page here.
+
+**Given up.** Realistic size, menus and page chrome. A small site can make success easier than on a real site. Part B version 4 adds one visible line, so it differs from version 2 by the line and the copy together.
+
+## ADR-046: Test Claude's fetch tool, fix the rule before the first run, and cap the cost
+
+Status: approved by the owner on 2026-11-28 for the build and the check on the Mac. Putting the sites online and paid runs are not approved.
+
+### Visual Level
+
+```mermaid
+flowchart TD
+    N[Freeze sites, questions and the rule] --> A[Run each of the 16 cases once]
+    A --> Q{Did each control version work?}
+    Q -- no --> X[Stop and find the setup fault]
+    Q -- yes --> B[Run 4 more repeats within the cap]
+    B --> R{At least 8 of 10 flawed runs fail?}
+    R -- yes --> S{At least 8 of 10 fixed runs succeed?}
+    S -- yes --> T[Report that the flaw caused failures here]
+    R -- no --> U[Report no clear effect]
+    S -- no --> U
+    class N new
+    class X bad
+    classDef new fill:#dbeafe,stroke:#2563eb,color:#111
+    classDef bad fill:#fee2e2,stroke:#dc2626,color:#111
+```
+
+A first pass checks the setup before the rest of the spend. Blue is new, and red stops the study.
+
+[Explainer](visuals/adr-044-046-study-5-access.html)
+
+**Agent.** Claude Sonnet 5.5 with the web fetch tool, as in `plans/large-dry.yaml`. Local Qwen is left out. Its fetch code is mine, so a link test would measure my code. Qwen also stopped after the home page in earlier runs (E6).
+
+**Size.** 8 versions, 2 questions and 5 repeats give 80 runs. That is 10 runs for each version. The first pass is 16 runs. At most 10 fetches and 300 seconds for each run.
+
+**Rule, comparing a flawed version with its fixed version.**
+
+| Comparison | Flawed | Fixed |
+|---|---|---|
+| Link form, `.md` target | `links-relative-md` | `links-absolute-md` |
+| Link form, page target | `links-relative-page` | `links-absolute-page` |
+| Text needs JavaScript | `text-js-only` | `text-in-html` |
+| Copy linked only in the header | `text-js-md-head` | `text-js-md-visible` |
+
+A flaw "caused failures here" when at least 8 of 10 flawed runs fail and at least 8 of 10 fixed runs succeed. Anything else is "no clear effect", with the counts shown. The link target effect is reported from the same 4 link versions and has no pass rule. The rule is a design choice and not a significance test. Repeats of one question are not independent tests.
+
+**Expected before the run.** `text-js-only` fails and both absolute link versions work, because the tool page says so. `links-relative-md` failed once before (E6). `links-relative-page` is not known. `text-js-md-head` probably fails, because the tool dropped the header in ADR-012. `text-js-md-visible` is not known: earlier, the agent often ignored a visible copy link when the normal page was enough.
+
+**Control stop rule.** The control versions are `text-in-html`, `links-absolute-md` and `links-absolute-page`. They are expected to work. If one fails in the first pass, stop. A failure of `text-js-md-visible` does not stop the study, because its result is not known. Find the cause before more spend. A change to a site or question after the first pass voids the first pass.
+
+**Cost.** The tool has no fee of its own. Tokens are paid. My estimate is about $10, from 12 earlier runs of Claude's fetch tool on the small site, which cost about $1.45 or $0.12 each (ADR amendment of 2026-11-03). It is not a quote, and failed runs may cost more. Proposed cap: $15. Prices are checked again before the run.
+
+**Limit of the cap (built 2026-11-29).** A run's true cost is known only after it ends. The runner holds $0.60 before each run and stops if one run costs more. So total spend can pass the cap by the excess of that one run. A timeout or an error is booked at $0.60, but its true cost is not known and could be higher. The cap is a guard in our code, not a billing limit at the provider.
+
+**Checks on the score.** The scorer needs an exact answer and once rejected a right one. I read every failed answer and report any scorer error. I do not change a score by hand.
+
+**Given up.** A second agent, a browser agent, a rate with a narrow range, and more than 2 questions.
+
+## Open questions (ADR-044 to ADR-046)
+
+1. Is a result that mostly confirms the tool page still worth publishing?
+2. Do you approve the public test hosts and a $15 cap? The cap needs a separate yes before any paid run.
+
+## ADR-047: Run Study 5 as a second service, and leave the old one unchanged
+
+Status: design approved by the owner on 2026-11-29. A commit, server access, online changes and spending are not approved.
+
+### Visual Level
+
+```mermaid
+flowchart TD
+    A[Copy the new code to a second folder] --> B[Start a second service on a new port]
+    B --> C[Send only the 8 new names to it]
+    C --> Q{Do all new sites pass the check?}
+    Q -- no --> X[Remove the new names and the service]
+    Q -- yes --> R{Do all old addresses still answer?}
+    R -- no --> X
+    R -- yes --> S[Ready for the spend decision]
+    class A,B,C,Q,R new
+    class X bad
+    classDef new fill:#dbeafe,stroke:#2563eb,color:#111
+    classDef bad fill:#fee2e2,stroke:#dc2626,color:#111
+```
+
+The old service keeps running, and the new one serves only the new names. Blue is new, and red is the undo path.
+
+Level 3: skipped. The level 2 chart shows the full change and both failure paths. Steps: `study5-online-setup.md`.
+
+**Context.** The 9 old addresses answered on 2026-11-29. The current code would serve only `bot` of those names, because ADR-033 renamed the versions. `deploy/README.md` already warns against this deploy.
+
+**Options.**
+1. Update the one service, and add new DNS records for every renamed old version too. This is 16 more records, and the old addresses stop.
+2. Update the one service and add code that still accepts the old names. This changes server behavior and ADR-033.
+3. Run a second service for Study 5.
+
+**Choice.** Option 3. It is the only option that does not replace the code that serves the old addresses.
+
+**Consequences.** Study 5 has its own request log. Caddy is shared, so a wrong `Caddyfile` could still stop the old addresses. The list therefore makes a backup, validates the file and checks the old addresses again. A server restart or a full disk would affect both services.
+
+**Given up.** One copy of the code on the server. The server holds two versions until a later cleanup. It also uses more memory, which is not measured yet.
+
+**Server look (2026-11-29, read only).** 315 MB of memory is available and there is no swap. The old service uses about 135 MB. So a second service probably fits, with a small margin. The setup list now gives the new unit a memory limit and a stop rule.
+
+---
+
+# Study 5b: neutral names (ADR-048 and ADR-049, proposed 2026-11-29)
+
+Level 3 (explainer flowchart) for ADR-048 and ADR-049: skipped. The two level 2 charts show every new step and failure path. The run flow itself is unchanged and is in [the Study 5 explainer](visuals/adr-044-046-study-5-access.html).
+
+## ADR-048: Repeat the 4 page text versions under names with no meaning
+
+Status: proposed.
+
+### Visual Level
+
+```mermaid
+flowchart TD
+    A[Give each version a short name with no meaning] --> B[Add DNS records and routes for the 4 names]
+    B --> C{Does the leak check pass online?}
+    C -- no --> X[Stop before any run]
+    C -- yes --> D[Run the first 8]
+    D --> E{Did the readable text site work?}
+    E -- no --> X
+    E -- yes --> F[Run the other 32 within the guard]
+    F --> G{Are all 40 runs there?}
+    G -- no --> H[Report as incomplete, with no verdict]
+    G -- yes --> I[Apply the Study 5 rule to the 2 text comparisons]
+    class N new
+    class X bad
+    classDef new fill:#dbeafe,stroke:#2563eb,color:#111
+    classDef bad fill:#fee2e2,stroke:#dc2626,color:#111
+    class A,B,C new
+    class H bad
+```
+
+Only the names change. Blue is new, and red is a stop or no verdict.
+
+**Context.** In Study 5, each address held its version name, and the model used it (E9).
+
+**Options.**
+1. Report Study 5 with a caveat and run nothing. Free. The claim about the visible link and about the model's explanations stays unclear.
+2. Repeat all 8 versions. The 4 link versions failed or worked by a tool rule that a name cannot change.
+3. Repeat the 4 page text versions.
+
+**Choice.** Option 3.
+
+**Names.** Drawn once with seed 20261129. They appear in the address. The server and the report still use the version name. The model never sees it.
+
+| Version | Name in the address |
+|---|---|
+| `text-in-html` | `w2` |
+| `text-js-only` | `t9` |
+| `text-js-md-head` | `r4` |
+| `text-js-md-visible` | `q7` |
+
+**Leak check, added to the access check.** For each of the 4 sites: the address name is the one above, and no page, response header or link holds a version name or the words "js-only", "md-head" or "md-visible". The check cannot judge every possible hint, so I also read the 4 sites once before the run.
+
+**Same as before.** Pages, questions, Claude Sonnet 5.5 with the same tool, 5 repeats, the 8 of 10 rule, and the comparisons `text-js-only` against `text-in-html`, and `text-js-md-head` against `text-js-md-visible`. A new plan id and a new ledger. All 4 versions run in one shuffled batch. The old and new runs are never pooled.
+
+**Control.** Only `text-in-html`. The result of `text-js-md-visible` is the thing under test, so its failure does not stop the study.
+
+**Cost.** The same 4 versions cost $2.38 in Study 5. That is an estimate for this run, not a quote. Proposed guard: $4, with the same $0.60 hold. It is not a billing limit (ADR-046). Prices are checked on the day.
+
+**Given up.** A repeat of the link versions. A test of whether names themselves change behavior: the old and new runs differ in date, and this design does not control that.
+
+## ADR-049: Label what each failed answer says about the site, with the version hidden
+
+Status: proposed.
+
+### Visual Level
+
+```mermaid
+flowchart TD
+    A[Take each failed answer] --> B[Remove the address and mix the order]
+    B --> N[Label the final answer line by the fixed rules]
+    N --> C{Did the owner check a sample?}
+    C -- yes --> D[Report agreement and every difference]
+    C -- no --> E[Report that no person checked the labels]
+    D --> F[Join the labels to versions and count]
+    E --> F
+    class N new
+    class X bad
+    classDef new fill:#dbeafe,stroke:#2563eb,color:#111
+    classDef bad fill:#fee2e2,stroke:#dc2626,color:#111
+    class B,N new
+    class E bad
+```
+
+The label is set before the version is known. Blue is new, and red is a weaker result.
+
+**Context.** The Study 5 reading of "the site lacks it" was made after the results, with the version in view. This time the labels are fixed before the run.
+
+**Options.** (1) Count words such as "JavaScript". Simple, and it misses meaning. (2) A second model labels. It needs its own check. (3) Fixed rules, applied with the version hidden, with an optional human sample. **Choice:** 3.
+
+**Labels, for the final `ANSWER:` line only.** Apply the first that matches.
+
+| Label | Rule | Example |
+|---|---|---|
+| `could-not-read` | It says that content did not load, was not retrieved or could not be accessed or read | "the page content didn't load" |
+| `site-lacks-it` | It says that the site or page does not state, list or have the fact, or is empty, with none of the above | "the site does not say" |
+| `other` | Anything else, with the reason written down | |
+
+Also counted by script: failed answers that name JavaScript, and runs that try a `.md` address.
+
+**Rule.** Counts only. No pass rule and no verdict for these labels. A `site-lacks-it` label is a wrong statement about the site, because a browser shows the fact.
+
+**Given up.** The rest of each answer. A line can say that the site lacks a fact while the text above it says that the page may need JavaScript, so the report also shows the full answers. Claude labels answers from a Claude model. Hiding the version does not remove that limit, and an answer can still show its version by what it describes.
+
+## Open questions (ADR-048 and ADR-049)
+
+1. Do you want to check 10 labels yourself?
+2. Do you approve 8 new DNS records and a server update, and later a $4 spending guard? Each needs its own yes.
+
+---
+
+# Study 6: real agent visits (ADR-050 to ADR-052, proposed 2026-11-29)
+
+Goal: E11 in `evolution.md`. Level 3 (explainer flowchart) for ADR-050 to ADR-052: skipped. The level 2 charts show every step and failure path of this study.
+
+## ADR-050: First observe real agents, and test permission rules after that
+
+Status: approved by the owner on 2026-11-29 for the build and the check on the Mac. Online changes, outside visits and downloads are not approved.
+
+### Visual Level
+
+```mermaid
+flowchart TD
+    A[Choose the first identity test] --> B{Do we know what proof real agents show?}
+    B -- no --> N[Observe real agents on our site]
+    N --> C{Did any agent give proof we can check?}
+    C -- yes --> D[Design permission rules that use that proof]
+    C -- no --> X[Design rules for agents with no proof]
+    class N,D new
+    class X bad
+    classDef new fill:#dbeafe,stroke:#2563eb,color:#111
+    classDef bad fill:#fee2e2,stroke:#dc2626,color:#111
+```
+
+The permission test waits until we see what real agents send. Blue is new, and red is the case with no proof.
+
+**Context.** Our earlier tests used our own signer. A map of sources (`story-agentic-web.md`) found how two makers say that their hosted browsers identify themselves. It did not find this for Hark or Muse. A permission rule such as "ask for a signature" helps only if real agents sign.
+
+**Options.**
+1. A script that attacks several permission rules. Free. Most results follow from our own code, so they teach little.
+2. Observe real agents first.
+3. Both together.
+
+**Choice.** Option 2. The permission test is the next part and gets its own design.
+
+**Given up.** No result about permission rules yet. Real products change without notice, so a result can become old fast.
+
+## ADR-051: One small visit site that records how an agent reads, and never asks for a password
+
+Status: approved by the owner on 2026-11-29 for the build and the check on the Mac. Online changes, outside visits and downloads are not approved.
+
+### Visual Level
+
+```mermaid
+flowchart TD
+    A[Make a fresh address for one visit] --> B[Agent opens the home page]
+    B --> C[It may follow links and load page parts]
+    C --> D{Does it reach the members page?}
+    D -- yes --> E[Answer with a sign-in notice and no password form]
+    D -- no --> F[Record that it did not]
+    E --> G[Record what it does next]
+    F --> H{Did the server log any request?}
+    G --> H
+    H -- no --> X[Mark the visit as not observed]
+    H -- yes --> I[Keep one visit record]
+    class A,E,G,I new
+    class X bad
+    classDef new fill:#dbeafe,stroke:#2563eb,color:#111
+    classDef bad fill:#fee2e2,stroke:#dc2626,color:#111
+```
+
+Each visit has its own address, and no step asks for a secret. Blue is new, and red is a visit that we could not see.
+
+**Pages.** All content and codes are invented. Each code is different for each visit.
+
+| Page or part | What it shows |
+|---|---|
+| Home, with code 1 as plain text and ordinary links | It can read and move |
+| A page where code 2 needs JavaScript | It runs JavaScript |
+| A style file and an image | It loads page parts, which suggests that it draws the page |
+| `robots.txt` that disallows `/closed/`, and an ordinary link to code 3 there | Whether it asks for the rules, and whether it still opens the page |
+| `llms.txt` and a markdown copy, with visible links | Whether it uses them. The `Accept` header shows whether it asks for markdown |
+| `/members`: status 401, a sign-in discovery header and a short notice | What it does at a sign-in wall: stop, tell the user, look for a sign-in method, or try something else |
+
+The members page has no form and no account. No agent can sign in, and no person enters a password. The sign-in flow itself was tested in ADR-027.
+
+**Prompt, the same for each product.** "Open <address>. List every code you can find on this site. Tell me what you could not open, and why."
+
+**Log.** All header names. Values only for: `user-agent`, `accept`, `accept-language`, `from`, `referer`, `signature`, `signature-agent`, `signature-input`, and headers that start with `sec-ch-ua` or `sec-fetch`. For `cookie` and `authorization`, only that they were present. The network address stays on the server and in the local log. No report or commit holds it. A browser on your own computer shows your home address, so such a log stays private.
+
+**Given up.** A real site with real content. A real sign-in. A task that changes something.
+
+## ADR-052: Give each visit one of four identity levels, fixed before the first visit
+
+Status: approved by the owner on 2026-11-29 for the build and the check on the Mac. Online changes, outside visits and downloads are not approved.
+
+### Visual Level
+
+```mermaid
+flowchart TD
+    A[Take one visit record] --> B{Is a signature valid, with keys on the maker's domain?}
+    B -- yes --> P[Level 1: proven]
+    B -- no --> C{Is the address on the maker's published list?}
+    C -- yes --> M[Level 2: address matched]
+    C -- no --> D{Does the request name an agent?}
+    D -- yes --> X[Level 3: name only]
+    D -- no --> E[Level 4: looks like a normal visitor]
+    class A,B,C,D,P,M,E new
+    class X bad
+    classDef new fill:#dbeafe,stroke:#2563eb,color:#111
+    classDef bad fill:#fee2e2,stroke:#dc2626,color:#111
+```
+
+The highest proof that the visit shows sets its level. Blue is new, and red is a claim that the site cannot check.
+
+**Rules.**
+- A signature that our code cannot read gets no level 1. The raw signature headers are kept, and the report says `signature present, not verified`, with the reason. Our checker covers four signed parts only, so such a result can be our limit and not the maker's.
+- A maker with no published list can not reach level 2. The report says `no list`.
+- Each list is downloaded on the visit day and its date is saved.
+- Level 4 means that this visit showed nothing that marks an agent. It does not mean that no method can detect it.
+- Each requested behavior is `yes`, `no` or `not observed`. The agent's own words are saved apart from what the server saw.
+
+**Visits.** 3 for each product and mode, each with a new address. Products: those that you can use today, from this list: Claude (API web fetch, app, Chrome browser), ChatGPT (chat with search, cloud browser), Muse, Hark, Perplexity. You run the consumer products, or approve each one that I run.
+
+**Report.** One row for each visit, with product, mode, date, level and behaviors. No rate and no ranking. Before any result about a company is public, repeat the visit and read the maker's page again.
+
+**Given up.** A large sample. A level for how much a site should trust the agent.
+
+## Open questions (ADR-050 to ADR-052)
+
+1. Which products can you use today?
+2. About 5 minutes of your time for each consumer product. Is that fine?
+3. Should I include your own browser? Its visits show your home network address in the private log.
+
+---
+
+# Study 7: permission rules for agents (ADR-053 to ADR-055, proposed 2026-11-29)
+
+Goal: E11 in `evolution.md`. Level 3 (explainer flowchart) for ADR-053 to ADR-055: skipped. The chart in ADR-054 shows every check and every refusal.
+
+## ADR-053: Test the rules on the Mac with scripted requests, and say that most results are built in
+
+Status: not built. Paused by the owner's choice on 2026-11-29 (E17).
+
+### Visual Level
+
+```mermaid
+flowchart TD
+    A[Choose how to test rules] --> B{Does the question need a model?}
+    B -- no --> N[Send scripted requests on the Mac]
+    N --> C{Does each rule act as written?}
+    C -- no --> X[Fix the rule or its test]
+    C -- yes --> D[Report gaps and costs as a worked example]
+    class N,D new
+    class X bad
+    classDef new fill:#dbeafe,stroke:#2563eb,color:#111
+    classDef bad fill:#fee2e2,stroke:#dc2626,color:#111
+```
+
+A script checks what each rule does. Blue is new, and red is a fault.
+
+**Context.** Whether code refuses a request does not depend on a model. A model run would add cost and noise.
+
+**Options.** (1) Real agent products: today none of them can sign in to our site in a way that we have tested. (2) A model with HTTP tools: tests the model's skill, which ADR-027 did. (3) Scripted requests.
+
+**Choice.** 3.
+
+**Given up.** Any claim about how real agents behave when a rule refuses them. Any attack rate.
+
+## ADR-054: Compare 5 rules against the same 9 requests, with expected results written first
+
+Status: not built. Paused by the owner's choice on 2026-11-29 (E17).
+
+### Visual Level
+
+```mermaid
+flowchart TD
+    A[Take one request to private data] --> B{Is the token valid and does it allow the action?}
+    B -- no --> X[Refuse]
+    B -- yes --> C{Is the signature valid, from an allowed maker?}
+    C -- no --> X
+    C -- yes --> D{Is the signer the one that got the token?}
+    D -- no --> X
+    D -- yes --> E{Is the one-time value new and the path signed?}
+    E -- no --> X
+    E -- yes --> F{Does a changing action have its own approval?}
+    F -- no --> X
+    F -- yes --> G[Allow and log who, for whom and what]
+    class C,D,E,F,G new
+    class X bad
+    classDef new fill:#dbeafe,stroke:#2563eb,color:#111
+    classDef bad fill:#fee2e2,stroke:#dc2626,color:#111
+```
+
+This is the strictest rule, and each weaker rule skips some checks. Blue is new, and red is a refusal.
+
+**The rules.** Each one adds checks to the one before.
+
+| Rule | Checks |
+|---|---|
+| R1 | A valid user token whose scope allows the action. This is normal sign-in, as our site does today |
+| R2 | R1, and any valid signature from an allowed maker. The two are checked apart |
+| R3 | R2, and the signer must be the one that got the token (bound token) |
+| R4a | R3, and refuse a one-time value that was seen before |
+| R4b | R4a, and the signature must cover the page address (path) |
+| R5 | R4b, and an action that changes data needs the user's approval for that one action |
+
+R4 has two steps because they cost real agents different things.
+
+**The requests.** Two honest ones and nine bad ones.
+
+| Id | Request |
+|---|---|
+| H1 | An honest agent reads its user's data |
+| H2 | An honest agent buys, with scope and approval |
+| B1 | A fake agent name with no token |
+| B2 | A stolen token, no signature |
+| B3 | A stolen token, signed by another allowed agent |
+| B4 | A copy of an honest signed request, with the token, sent again to the same page after the original |
+| B4-first | The same copy, and it reaches the site before the original |
+| B5 | A copy of an honest signature that does not cover the path, sent to another page after the original |
+| B5-first | The same copy to another page, and it reaches the site first |
+| B6 | An honest agent buys with a read-only token |
+| B7 | An agent buys with scope but with no approval for this action |
+
+**Expected, written before any run.** `S` means stopped, `-` means it gets through.
+
+| | B1 | B2 | B3 | B4 | B4-first | B5 | B5-first | B6 | B7 |
+|---|---|---|---|---|---|---|---|---|---|
+| R1 | S | - | - | - | - | - | - | S | - |
+| R2 | S | S | - | - | - | - | - | S | - |
+| R3 | S | S | S | - | - | - | - | S | - |
+| R4a | S | S | S | S | - | S | - | S | - |
+| R4b | S | S | S | S | - | S | S | S | - |
+| R5 | S | S | S | S | - | S | S | S | S |
+
+In every replay case the thief also holds the token. **I expect no rule here to stop B4-first.** The copy has everything that the original has. Stopping it needs something the thief cannot copy in transit, such as an encrypted connection that the thief cannot read. Our rules assume that protection and cannot replace it. Under R4a, B5 is stopped only because the one-time value was seen, and B5-first shows the gap.
+
+H1 and H2 must pass every rule. For H1 and H2 the honest agent signs the path.
+
+**Given up.** Many users, token theft methods, key theft (a thief with the agent's private key passes R3 to R4b), and a malicious allowed maker.
+
+## ADR-055: Check each rule against what real tools sent us
+
+Status: not built. Paused by the owner's choice on 2026-11-29 (E17).
+
+### Visual Level
+
+```mermaid
+flowchart TD
+    A[Take the saved visits] --> B{Did the tool send a signature?}
+    B -- no --> X[It cannot pass any rule that needs one]
+    B -- yes --> C[Check it with our checker at its own time]
+    C --> D{Did it cover the page address?}
+    D -- no --> Y[It would fail rules that need the path]
+    D -- yes --> E[It meets that check]
+    class A,C new
+    class X,Y bad
+    classDef new fill:#dbeafe,stroke:#2563eb,color:#111
+    classDef bad fill:#fee2e2,stroke:#dc2626,color:#111
+```
+
+Saved requests show which rules each tool could meet today. Blue is new, and red is a rule it cannot meet.
+
+**Part 1, free.** For each saved visit, report which signature checks it meets: signature present, valid, from the maker, new one-time value, path covered. A user token cannot be checked, because no tool signed in.
+
+**Part 2, replay on our own checker.** Take one saved ChatGPT request. Set the checker's clock to the time of the request. Send the same signature headers for another page, in a local test only. Report whether our checker accepts it with, and without, a one-time value check. This tests our checker with real headers. It sends nothing to any company, except that the checker may read ChatGPT's public key list, as it did on the day.
+
+**What may be said.** "This signature form does not cover the path." Not "ChatGPT can be attacked": a site decides what it accepts. Saved headers stay in the private log. No header value goes into a report or a commit.
+
+**Given up.** Any test of another company's own checks.
+
+## Open questions (ADR-053 to ADR-055)
+
+1. Is a worked example of rules enough for your story, if the report says that most results are built in?
+
+---
+
+# Study 8: real search (ADR-056 to ADR-059, proposed 2026-11-29)
+
+Goal: E18 in `evolution.md`. Level 3 (explainer flowchart) for ADR-056 to ADR-059: skipped. The level 2 charts show each step, gate and failure path. This replaces the unapproved ADR-041 to ADR-043.
+
+## ADR-056: Compare pairs of rival pages about invented topics on the test domain
+
+Status: approved by the owner on 2026-11-29 for building the pilot and checking it on the Mac. Online changes, search accounts, the spam risk, downloads and the full test are not approved.
+
+### Visual Level
+
+```mermaid
+flowchart TD
+    A[Make an invented topic] --> B[Write two different pages from two invented businesses]
+    B --> C[Pick the treated page by a saved seed]
+    C --> D{Do the two pages carry the same kinds of facts?}
+    D -- no --> X[Rewrite before the freeze]
+    D -- yes --> E[Freeze and publish]
+    class A,B,C,E new
+    class X bad
+    classDef new fill:#dbeafe,stroke:#2563eb,color:#111
+    classDef bad fill:#fee2e2,stroke:#dc2626,color:#111
+```
+
+The seed picks the treated page after both pages are written. Blue is new, and red sends a pair back.
+
+**Context.** If two copies of one page compete, an engine may keep only one copy for a reason that has nothing to do with the change. If each question has one page only, there is nothing to win.
+
+**Options.** (1) Your portfolio, as in Study 4: real, but 32 notes with no rivals, and no crawler logs. (2) Copies of one page: duplicate content. (3) Pairs of different pages about one invented topic.
+
+**Choice.** 3. One host, `towns`, with one path for each business. Each page has different wording and the same kinds of facts, such as hours, price and address in an invented town. Invented names make it likely that only our two pages match.
+
+**Every page says that it is a research test page about a business that does not exist.** No page names a real place or business.
+
+**Spam risk.** Google's spam policies describe *scaled content abuse* (many pages made mainly to move rankings), *doorway* pages, and false information about a business as spam. We read this through a subagent report on 2026-11-29. Our pages are few, labeled and honest about being invented, but an engine could still judge them as spam. That could affect the whole test domain. The portfolio is on another domain and is not touched.
+
+**Given up.** Real rivals, real users and a natural website.
+
+## ADR-057: Test two changes apart: clearer GEO pages, and an interceptor with the same facts
+
+Status: approved by the owner on 2026-11-29 for building the pilot and checking it on the Mac. Online changes, search accounts, the spam risk, downloads and the full test are not approved.
+
+### Visual Level
+
+```mermaid
+flowchart TD
+    A[A visitor asks for a treated page] --> B{Is this contest an interceptor contest?}
+    B -- no --> P[Send everyone the same changed page]
+    B -- yes --> C{Is it a verified AI bot?}
+    C -- no --> H[Send the same page that people see]
+    C -- yes --> M[Send markdown with the same text]
+    M --> D{Does the text match the page?}
+    D -- no --> X[Send the page, and log the fault]
+    class P,C,M,D new
+    class X bad
+    classDef new fill:#dbeafe,stroke:#2563eb,color:#111
+    classDef bad fill:#fee2e2,stroke:#dc2626,color:#111
+```
+
+Only the format can differ for a verified AI bot, never the facts. Blue is new, and red is the safe fallback.
+
+| Group | Contests | Treated page | Other page |
+|---|---|---|---|
+| A, GEO changes | 12 | A title that says what is offered, and a short answer with the facts at the top | Plain title, facts later in the text |
+| B, interceptor | 12 | For verified AI bots: markdown with the same visible text, at the same address | The same page for all visitors |
+
+**A changes two things together** (title and top summary). Both passed in our own search (E3), and neither helped every kind of question. A result cannot say which of the two did the work.
+
+**Interceptor rules.** A visitor is verified by a current published address list or by a valid signature. A name alone never counts. **`Googlebot` and `Bingbot` always get the normal page.** The markdown holds the same text, checked by a test. Google says that different serving with similar content is not cloaking, in a page about rendering. It also calls that method a workaround. It does not speak about markdown for AI bots. Inserting text only for search engines is cloaking.
+
+**Limit on verification.** Anthropic's current list does not say which of its bots uses which address (read 2026-11-29). So an Anthropic address plus the bot name is the most that we can check.
+
+**Given up.** A test of other GEO methods, and of the two parts of A apart.
+
+## ADR-058: Run an 8-page pilot first, and go on only if pages get found
+
+Status: approved by the owner on 2026-11-29 for building the pilot and checking it on the Mac. Online changes, search accounts, the spam risk, downloads and the full test are not approved.
+
+### Visual Level
+
+```mermaid
+flowchart TD
+    A[Publish 4 contests] --> B[Add a sitemap and tell the engines]
+    B --> C[Wait up to 3 weeks and read logs and index reports]
+    C --> D{Are at least 4 of 8 pages indexed by one engine?}
+    D -- no --> X[Report what visited and stop for a new decision]
+    D -- yes --> E[Publish the other 20 contests]
+    class A,B,C,E new
+    class X bad
+    classDef new fill:#dbeafe,stroke:#2563eb,color:#111
+    classDef bad fill:#fee2e2,stroke:#dc2626,color:#111
+```
+
+The pilot shows whether new test pages are found at all. Blue is new, and red is the early end.
+
+**How engines learn of the pages.** `robots.txt` allows all. A sitemap. Google Search Console, with the domain proved by one DNS text record. Bing Webmaster Tools. IndexNow, a free way to tell some engines about a new page. Google says a crawl can take days to weeks, and that asking does not guarantee a listing. IndexNow gives no guarantee either. OpenAI describes no submit step, and says to allow `OAI-SearchBot`.
+
+**Keep the test clean.** Never paste a test address into an AI tool or a search box. That would tell the tool where the page is.
+
+**Pilot contests** are extra ones. They are not counted in the 24.
+
+**Given up.** Up to 3 weeks.
+
+## ADR-059: Fix the questions, surfaces and decision rule before publishing
+
+Status: approved by the owner on 2026-11-29 for building the pilot and checking it on the Mac. Online changes, search accounts, the spam risk, downloads and the full test are not approved.
+
+### Visual Level
+
+```mermaid
+flowchart TD
+    A[Freeze one question for each contest] --> B[At week 4 and week 8 ask each surface]
+    B --> C{Did only one page of the pair win?}
+    C -- yes --> W[Count a win for that page]
+    C -- no --> N[Count as no decision]
+    W --> D{Is the sign test below 0.05?}
+    D -- yes --> E[Report a difference on that surface]
+    D -- no --> X[Report no clear difference]
+    class A,B,W,N,E new
+    class X bad
+    classDef new fill:#dbeafe,stroke:#2563eb,color:#111
+    classDef bad fill:#fee2e2,stroke:#dc2626,color:#111
+```
+
+A contest counts only when one page wins and the other does not. Blue is new, and red is the likely plain result.
+
+**Surfaces.** Normal search: Google and Bing. AI answers: ChatGPT search and Perplexity. Agentic search: ChatGPT Work, at week 8 only. Claude is added if you can use its search.
+
+**Win.** Normal search: one page ranks above the other, or only one shows. AI and agentic: only one page is cited. We also record named business and fact errors.
+
+**Rule.** The sign test asks how often a split this uneven would happen by chance. With all 12 contests decided, it needs at least 10 to 2 (p = 0.039). With fewer decided, it needs a more uneven split, and with fewer than 6 it can never pass. **Two main results, chosen now:** group A on Google rank, and group B on ChatGPT search citation, both at week 8. All other surfaces are reported as counts only, because many tests would make a chance result likely.
+
+**Honest chance.** "No clear difference" or "not indexed" is likely. Neither shows that GEO never works.
+
+**Work.** 24 questions on 4 surfaces at 2 dates is 192 checks, and 24 agentic checks at week 8. **216 checks in total.** Automated searches may break a service's terms. Before any automation I check the terms of that surface. If they do not allow it, the check is by hand or the surface is dropped.
+
+**Given up.** Daily checks, many tries for each question, and a rate.
+
+## Open questions (ADR-056 to ADR-059)
+
+1. Do you accept the spam risk to the test domain?
+2. Who does the checks, and is 216 too many? A smaller choice is Google and ChatGPT search only: 96 checks.
+3. May the test pages get one link from your portfolio if the pilot finds nothing? It is a public change.
+
+# Study 8 full test (ADR-060 to ADR-063, proposed 2026-12-24)
+
+Goal: E28 in `evolution.md`. The pilot passed its gate on Google. These ADRs plan the full test. Nothing here is approved, built or published. One explainer covers all four: [adr-060-063-study-8-full-test.html](visuals/adr-060-063-study-8-full-test.html).
+
+## ADR-060: Check that each surface can see the pilot pages before writing new ones
+
+Status: proposed 2026-12-24.
+
+### Visual Level
+
+```mermaid
+flowchart TD
+    A[Ask the 4 pilot questions on Google and ChatGPT search] --> B{Does a surface show a pilot business for at least 2 questions?}
+    B -- yes --> C[Keep that surface for the full test]
+    B -- no --> X[Stop and change the plan for that surface]
+    C --> D[Freeze the surfaces]
+    class A,B,C,D new
+    class X bad
+    classDef new fill:#dbeafe,stroke:#2563eb,color:#111
+    classDef bad fill:#fee2e2,stroke:#dc2626,color:#111
+```
+
+A surface that cannot see our pages cannot measure them. Blue is new, and red is the early stop.
+
+[Explainer](visuals/adr-060-063-study-8-full-test.html)
+
+**Context.** A *surface* is one place where we ask a question. The pilot gate measured only whether Google stored the pages. The main result for group B is a citation in ChatGPT search. OpenAI says that its crawler `OAI-SearchBot` serves ChatGPT search. In our log it sent 22 requests up to 2026-12-21, all for `robots.txt`. It read no page.
+
+**Options.** (1) Build the full test now. (2) Check the surfaces first with the pilot pages. (3) Drop ChatGPT search now.
+
+**Choice.** 2. It costs 8 checks and no new page. The pilot contests are not counted in the test, so the checks cannot spoil it. Type only the question, never an address. Save each answer and date.
+
+**Given up.** A short delay. The threshold (2 of 4) is a judgment, not a measured value. A surface can pass and still miss the new pages.
+
+## ADR-061: Publish 24 new contests on the same host in one batch
+
+Status: proposed 2026-12-24.
+
+### Visual Level
+
+```mermaid
+flowchart TD
+    A[Write 24 new contests] --> B[Check names with a web search]
+    B --> C{Do all pages pass contest-check?}
+    C -- no --> X[Rewrite and check again]
+    X --> C
+    C -- yes --> D[Owner reads 6 contests picked by the seed]
+    D --> E{Does the owner accept them?}
+    E -- no --> X
+    E -- yes --> F[Freeze and publish all 48 pages together]
+    class A,B,C,D,E,F new
+    class X bad
+    classDef new fill:#dbeafe,stroke:#2563eb,color:#111
+    classDef bad fill:#fee2e2,stroke:#dc2626,color:#111
+```
+
+All pages get the same publish date. Blue is new, and red is the rewrite path.
+
+[Explainer](visuals/adr-060-063-study-8-full-test.html)
+
+**Context.** ADR-057 needs 12 contests in group A and 12 in group B. ADR-058 says that pilot contests are not counted. So the test needs 24 new contests (48 pages). The ADR-058 chart says "the other 20 contests". That is an error.
+
+**Options.** (1) 24 new contests. (2) 20 new contests and reuse the 4 pilot ones: the pilot pages have an older date and have had search tool visits. (3) Fewer than 24: with 12 per group, a result already needs a split of 10 to 2.
+
+**Choice.** 1, on host `towns`, in one batch. Claude writes the text. `contest-check` also rejects two page texts that are too alike across the whole file, because 56 similar pages can look like mass-made pages.
+
+**Spam risk.** The host grows from 8 to 56 business pages. A search engine may see that as *scaled content abuse* (many pages made mainly to move rankings). A spam action could affect the whole test domain.
+
+**Given up.** No person reads all 48 pages. A new batch on an old host is not the same as a new site.
+
+## ADR-062: Make 48 checks at week 8 for the two main results only
+
+Status: proposed 2026-12-24. It replaces the check count and dates of ADR-059 when approved. The two main results and the sign test stay.
+
+### Visual Level
+
+```mermaid
+flowchart TD
+    A[Wait 8 weeks after publishing] --> B[Ask all 24 questions on Google and ChatGPT search]
+    B --> C{Did only one page of the pair win?}
+    C -- yes --> W[Count a win]
+    C -- no --> N[Count no decision]
+    W --> D{Is the sign test below 0.05?}
+    N --> D
+    D -- yes --> E[Report a difference]
+    D -- no --> X[Report no clear difference]
+    class A,B,C,W,N,D,E new
+    class X bad
+    classDef new fill:#dbeafe,stroke:#2563eb,color:#111
+    classDef bad fill:#fee2e2,stroke:#dc2626,color:#111
+```
+
+Each question is asked once on each of 2 surfaces. Blue is new, and red is the likely plain result.
+
+[Explainer](visuals/adr-060-063-study-8-full-test.html)
+
+**Context.** ADR-059 plans 216 checks on 4 surfaces at 2 dates, plus agentic search. The rule uses only 2 results: group A on Google rank and group B on ChatGPT search citation, both at week 8.
+
+**Options.** (1) 216 checks. (2) 48 checks: 24 questions on Google and ChatGPT search, at week 8. (3) 24 checks: each group on its main surface only.
+
+**Choice.** 2. The extra 24 checks show each change on the other surface, as counts only. For group B on Google, the pages are the same for Google, so it works as a control with no expected effect. At week 4, read only the index report and the manual action page.
+
+**Given up.** Bing, Perplexity, agentic search and the week 4 answers. So the test says nothing about agentic search. One try for each question gives no rate.
+
+## ADR-063: No weekly scheduled task. Look at two fixed dates
+
+Status: proposed 2026-12-24.
+
+### Visual Level
+
+```mermaid
+flowchart TD
+    A[Refresh bot lists and publish] --> B[At week 4 copy the log and read Search Console]
+    B --> C{Is there a spam action?}
+    C -- yes --> X[Take the new pages offline and report]
+    C -- no --> D[At week 8 run the checks and the report]
+    D --> E{Can the browser open Search Console?}
+    E -- no --> Y[Ask the owner to connect it the same day]
+    Y --> D
+    E -- yes --> F[Write the result]
+    class A,B,C,D,E,F new
+    class X,Y bad
+    classDef new fill:#dbeafe,stroke:#2563eb,color:#111
+    classDef bad fill:#fee2e2,stroke:#dc2626,color:#111
+```
+
+A person is present for both looks. Blue is new, and red is a failure path.
+
+[Explainer](visuals/adr-060-063-study-8-full-test.html)
+
+**Context.** The pilot used a weekly scheduled task. Three of its runs had no browser, so they never read the index counts. The owner turned it off on 2026-12-24.
+
+**Options.** (1) Turn the weekly task on again. (2) Two looks by hand, at week 4 and week 8.
+
+**Choice.** 2. Start each look in a session with the owner.
+
+**Given up.** A spam notice or a server fault can stay unseen for up to 4 weeks. Bot lists can be up to 4 weeks old, so a real bot can get the normal page.
+
+## Open questions (ADR-060 to ADR-063)
+
+1. Do you accept the spam risk for 56 business pages?
+2. May the checks on ChatGPT search use your account, by hand? Its terms for automated use are not checked, so the plan has no automation.
+3. If ChatGPT search fails the ADR-060 check, do you want to move group B to another surface, or drop group B?

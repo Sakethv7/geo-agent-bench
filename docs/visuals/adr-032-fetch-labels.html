@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Offline fetch labels (ADR-032)</title>
+<style>
+  :root{--bg:#fff;--text:#111827;--line:#4b5563;--gf:#e5e7eb;--gs:#6b7280;--bf:#cfe3ff;--bs:#1d4ed8;--rf:#fecaca;--rs:#b91c1c}
+  @media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#111827;--text:#f3f4f6;--line:#9ca3af;--gf:#374151;--gs:#9ca3af;--bf:#1e3a8a;--bs:#93c5fd;--rf:#7f1d1d;--rs:#fca5a5}}
+  :root[data-theme="dark"]{--bg:#111827;--text:#f3f4f6;--line:#9ca3af;--gf:#374151;--gs:#9ca3af;--bf:#1e3a8a;--bs:#93c5fd;--rf:#7f1d1d;--rs:#fca5a5}
+  body{margin:0;padding:10px 16px;background:var(--bg);color:var(--text);font:14px/1.4 system-ui,sans-serif}
+  h1{font-size:16px;margin:0 0 4px} p{margin:0 0 6px;max-width:840px}
+  svg{display:block;width:100%;max-width:840px;height:auto;max-height:calc(100vh - 130px)}
+  .grey{fill:var(--gf);stroke:var(--gs);stroke-width:1.5}.blue{fill:var(--bf);stroke:var(--bs);stroke-width:1.5}.red{fill:var(--rf);stroke:var(--rs);stroke-width:1.5}
+  text{fill:var(--text);font:12px system-ui,sans-serif;text-anchor:middle;dominant-baseline:central}.lbl{font-size:11px}
+  .edge{stroke:var(--line);stroke-width:1.5;fill:none;marker-end:url(#arr)} #arr path{fill:var(--line)}
+  .key{display:flex;gap:16px;flex-wrap:wrap;margin-bottom:6px;font-size:12px}
+  .key span::before{content:"";display:inline-block;width:12px;height:12px;margin-right:6px;vertical-align:-2px;border:1.5px solid}
+  .g::before{background:var(--gf);border-color:var(--gs)!important}.b::before{background:var(--bf);border-color:var(--bs)!important}.r::before{background:var(--rf);border-color:var(--rs)!important}
+</style>
+</head>
+<body>
+<h1>From a fetch attempt to a label (ADR-032)</h1>
+<p>Read from the top. Some attempts never reach the site, so the site log cannot count them. The new offline step reads the saved attempt list. A pending page is a needed page that the run has seen a link to and can use now.</p>
+<div class="key"><span class="g">exists today</span><span class="b">new</span><span class="r">failure path</span></div>
+<svg viewBox="0 0 840 800" role="img" aria-label="Offline fetch label flow">
+<defs><marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z"/></marker></defs>
+<rect class="grey" x="240" y="8" width="320" height="46" rx="4"/>
+<text x="400.0" y="31.0">Agent asks the fetch tool for a page</text>
+<polygon class="grey" points="400,72 565.0,108 400,144 235.0,108"/>
+<text x="400" y="100.5">Does the request</text>
+<text x="400" y="115.5">reach the site?</text>
+<rect class="grey" x="20" y="168" width="250" height="46" rx="4"/>
+<text x="145.0" y="183.0">Site logs the request.</text>
+<text x="145.0" y="199.0">Today's measures read this log</text>
+<rect class="grey" x="510" y="168" width="270" height="46" rx="4"/>
+<text x="645.0" y="183.0">Adapter saves every attempt,</text>
+<text x="645.0" y="199.0">its error and the returned text</text>
+<path class="edge" d="M400,54 V70"/>
+<path class="edge" d="M235,108 H145 V166"/>
+<text class="lbl" x="190" y="98">yes</text>
+<path class="edge" d="M565,108 H645 V166"/>
+<text class="lbl" x="668" y="97">no (cache, refused URL)</text>
+<path class="edge" d="M270,191 H508"/>
+<text class="lbl" x="390" y="181">then</text>
+<rect class="blue" x="240" y="244" width="320" height="46" rx="4"/>
+<text x="400.0" y="267.0">Load saved runs, texts and the evidence graph</text>
+<path class="edge" d="M645,214 V267 H562"/>
+<polygon class="blue" points="400,314 550.0,350 400,386 250.0,350"/>
+<text x="400" y="342.5">Is every input</text>
+<text x="400" y="357.5">complete and valid?</text>
+<path class="edge" d="M400,290 V312"/>
+<rect class="red" x="620" y="327" width="200" height="46" rx="4"/>
+<text x="720.0" y="342.0">Stop with the run id.</text>
+<text x="720.0" y="358.0">Write no table</text>
+<path class="edge" d="M550,350 H618"/>
+<text class="lbl" x="584" y="340">no</text>
+<polygon class="blue" points="400,412 550.0,448 400,484 250.0,448"/>
+<text x="400" y="448.0">Did this attempt fail?</text>
+<path class="edge" d="M400,386 V410"/>
+<text class="lbl" x="416" y="398">yes</text>
+<rect class="red" x="620" y="425" width="200" height="46" rx="4"/>
+<text x="720.0" y="440.0">Label it failed.</text>
+<text x="720.0" y="456.0">Add nothing to memory</text>
+<path class="edge" d="M550,448 H618"/>
+<text class="lbl" x="584" y="438">yes</text>
+<rect class="blue" x="220" y="512" width="360" height="46" rx="4"/>
+<text x="400.0" y="527.0">Label: repeat, evidence, after_done,</text>
+<text x="400.0" y="543.0">detour or search (first match wins)</text>
+<path class="edge" d="M400,484 V510"/>
+<text class="lbl" x="414" y="497">no</text>
+<rect class="blue" x="220" y="582" width="360" height="46" rx="4"/>
+<text x="400.0" y="605.0">Remember the page and the links in its text</text>
+<path class="edge" d="M400,558 V580"/>
+<polygon class="blue" points="400,646 550.0,682 400,718 250.0,682"/>
+<text x="400" y="682.0">Are any attempts left?</text>
+<path class="edge" d="M400,628 V644"/>
+<path class="edge" d="M250,682 H60 V448 H248"/>
+<text class="lbl" x="140" y="672">yes: next one</text>
+<path class="edge" d="M720,471 V682 H552"/>
+<rect class="blue" x="240" y="746" width="320" height="46" rx="4"/>
+<text x="400.0" y="769.0">Write attempt, run and variant tables</text>
+<path class="edge" d="M400,718 V744"/>
+<text class="lbl" x="414" y="731">no</text>
+</svg>
+</body>
+</html>

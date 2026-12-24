@@ -692,3 +692,618 @@ Caption: A probe task starts on one page and not on the home page. Each fetch re
 ## Open questions (ADR-031 flow)
 
 1. The field path of the text inside a `web_fetch` result block. I confirm it at build time.
+
+
+# Addendum: offline fetch label flow (ADR-032, added 2026-11-26)
+
+Status: approved 2026-11-26. Built.
+
+## Visual Level
+
+```mermaid
+flowchart TD
+    A[Load the runs file and the evidence graph]:::new
+    V{Are all records, graphs and text files valid?}:::new
+    X[Raise an error and write nothing]:::bad
+    N[Take the next run with empty memory]:::new
+    L[Label its next attempt]:::new
+    OK{Did the attempt succeed?}:::new
+    M[Remember the page and the links in its text]:::new
+    MORE{Are there more attempts?}:::new
+    RUNS{Are there more runs?}:::new
+    W[Write the three tables]:::new
+    A --> V
+    V -- no --> X
+    V -- yes --> N --> L --> OK
+    OK -- yes --> M --> MORE
+    OK -- no --> MORE
+    MORE -- yes --> L
+    MORE -- no --> RUNS
+    RUNS -- yes --> N
+    RUNS -- no --> W
+    classDef new fill:#dbeafe,stroke:#2563eb,color:#111
+    classDef bad fill:#fee2e2,stroke:#dc2626,color:#111
+```
+
+Caption: The module checks all inputs first, then walks each run in order. It labels an attempt before it adds that attempt to memory. All steps are new (blue). Red is the failure path.
+
+## Memory of one run
+
+| Set | Holds | Starts as |
+|---|---|---|
+| `fetched` | Pages that the run fetched with no error. | Empty. |
+| `linked` | Pages that some fetched text of this run links to. | Empty. |
+
+Order matters. The label of attempt `n` uses only what attempts `1` to `n − 1` added. If attempt `n` joined memory first, every fetch would look like a repeat.
+
+The module updates memory after every successful attempt, a repeat included. A failed attempt adds nothing. So a retry of a failed URL is not a `repeat`.
+
+## Which links count
+
+A link counts when the fetched text holds a markdown link `](URL)` and the URL has the scheme `https` and the run's own host. The module takes the path and maps a markdown twin to its page. It ignores relative links and `#` links. The fetch tool allows only URLs that it has seen, and the ADR-031 texts show full URLs for the site links.
+
+## Pending test
+
+A page `p` is pending when all of these are true:
+
+1. `p` is an evidence page of the task.
+2. `p` is not in `fetched`.
+3. Every prerequisite of `p` is in `fetched`.
+4. `p` is in `linked`.
+
+## Hand check before the report
+
+I pick 3 runs before I look at any label: the first run in the file for each variant on `tl05`. I label their attempts by hand from the saved texts. Then I run the module. Any difference is a bug or an unclear rule. If a rule is unclear, I stop and ask you. I do not change a rule after I see the variant totals.
+
+## Failure matrix
+
+| Failure | Behavior |
+|---|---|
+| A run has no `fetch_results` | Raise. Name the run. Write nothing. |
+| A successful attempt has no text file | Raise. Name the run and `n`. Write nothing. |
+| The text length differs from the recorded `chars` | Raise. The file is not the text that the run recorded. |
+| `n` is not 1, 2, 3 and so on | Raise. The order is not safe. |
+| A task has no evidence graph | Raise. |
+| The graph has a cycle or an unknown prerequisite | Raise. |
+| An attempt URL has another host or an empty URL | Keep it. A failed one is `failed`. A successful one with another host raises. |
+| A run did not end `answered` | Label it, and show its state in the run table. |
+
+There is no retry. The command reads local files, so a rerun gives the same tables.
+
+## Open questions (ADR-032 flow)
+
+1. The call order question in ADR-032.
+
+
+# Addendum: name flow (ADR-033, added 2026-11-26)
+
+Status: approved 2026-11-26. Built.
+
+## Visual Level
+
+```mermaid
+flowchart TD
+    A[Load a plan or a saved run]:::new
+    B{Is it a plan?}:::new
+    C{Does it use an old name?}:::new
+    X[Stop before any call and show the new name]:::bad
+    D[Start the runs]:::new
+    E[Map the recorded name and score the run]:::new
+    A --> B
+    B -- yes --> C
+    C -- yes --> X
+    C -- no --> D
+    B -- no --> E
+    classDef new fill:#dbeafe,stroke:#2563eb,color:#111
+    classDef bad fill:#fee2e2,stroke:#dc2626,color:#111
+```
+
+Caption: Blue is new. Red is the refused path.
+
+`check_plan` runs before any agent call. So a plan with an old name costs nothing. `account_measures` calls `current_name`, so an old `account` record and a new `signin-small` record score the same way.
+
+## Open questions (ADR-033)
+
+1. The open questions of ADR-033 apply here.
+
+
+# Addendum: Study 2 execution paths (ADR-034 to ADR-037, added 2026-11-26)
+
+Status: approved 2026-11-26. Built. No paid run yet.
+
+## Visual Level
+
+```mermaid
+flowchart TD
+    A[Send the question and two tools]:::new
+    B{What does the model return?}:::new
+    T{Are tool calls left?}:::new
+    X[Run the search or open the page]:::new
+    N[Tell the model the limit is reached]:::bad
+    F[Ask for the final answer without tools]:::new
+    P{Does the reply match the answer form?}:::new
+    U[Mark the run unparsed and wrong]:::bad
+    D[Save the record]:::new
+    A --> B
+    B -- tool call --> T
+    T -- yes --> X --> B
+    T -- no --> N --> F --> P
+    B -- answer --> P
+    P -- no --> U --> D
+    P -- yes --> D
+    classDef new fill:#dbeafe,stroke:#2563eb,color:#111
+    classDef bad fill:#fee2e2,stroke:#dc2626,color:#111
+```
+
+Caption: This is the agentic loop, the only pipeline with a loop. Blue is new. Red paths are the call limit and a reply that we cannot read.
+
+## The other two paths
+
+**`standard`:** search once with the question text, keep 10 results with titles and extracts, save the record. No model call.
+
+**`answer-k`:** search once with the question text, take the top `k` pages, send one message with their full text and the question, read the reply, save the record. If the search is empty, the message says that no page was found. The model still answers.
+
+## One batch
+
+1. Load the plan, the tasks and the market. Check each task against the facts.
+2. Build the index once. Save its build time, peak memory and a hash of the pages.
+3. Make the run list and shuffle it with the plan seed.
+4. Skip run ids that the runs file already holds. Refuse to continue if a saved hash differs.
+5. On start, read the ledger. For each reservation with no run record, append a record with state `interrupted`. Keep its reservation.
+6. For a paid run, check the cap and reserve the worst cost (ADR-037).
+7. Run the pipeline. Append one record.
+8. If the cost of the run is known, settle it. Write the record first and settle second. A crash between the two keeps the higher, reserved amount.
+
+```mermaid
+flowchart TD
+    A[Add settled, reserved and next worst cost]:::new
+    B{Is the sum over the cap?}:::new
+    S[Stop and show both totals]:::bad
+    C[Write the reservation to disk]:::new
+    D{Did the write succeed?}:::new
+    W[Stop before any call]:::bad
+    E[Call the API]:::new
+    F{Did the run end with a known cost?}:::new
+    K[Keep the full reservation and stop]:::bad
+    G[Save the record, then settle the cost]:::new
+    H{Is the cost above the reservation?}:::new
+    X[Stop. The limits are wrong]:::bad
+    A --> B
+    B -- yes --> S
+    B -- no --> C --> D
+    D -- no --> W
+    D -- yes --> E --> F
+    F -- no --> K
+    F -- yes --> G --> H
+    H -- yes --> X
+    classDef new fill:#dbeafe,stroke:#2563eb,color:#111
+    classDef bad fill:#fee2e2,stroke:#dc2626,color:#111
+```
+
+The path with no arrow out of the last question goes on to the next run.
+
+## Limits
+
+| Limit | Value |
+|---|---|
+| Agent tool calls per run (searches and opens together) | 10 |
+| Search results per call | 10 |
+| Extract per result | First 200 characters of the page text |
+| Output tokens per model call | 2,000 |
+| Input tokens per run, worst case | 60,000 |
+| Seconds per run | 180 |
+
+The worst-case cost of one run is the input limit plus the output limit times the largest number of model calls. For `agentic` that is 11 calls, so 22,000 output tokens. At $2 and $10 per million tokens, this is $0.34 before the margin. Before each model call, the runner counts the tokens of the request. It adds them to the input tokens that the API reported for earlier calls of the run. If the sum is over 60,000, it sends nothing more and saves state `limit`. This also applies to the forced final answer. The count can differ a little from the billed count, so each reservation adds 10%. One `agentic` reservation is $0.38 and one `answer-k` reservation is $0.16.
+
+## Failure matrix
+
+| Failure | Behavior |
+|---|---|
+| A task needs a fact that no listed page holds | Stop before any call. |
+| The model opens a URL that does not exist | Return "page not found". It counts as a tool call. |
+| The model sends two tool calls in one turn | Run them in order. Each counts. Save the turn number of each, so the order question of ADR-032 does not happen again. |
+| The API call fails | Save a record with state `error` and stop the batch. Keep the full reservation. The client library has `max_retries=0`, and the runner does not retry. |
+| The user starts the command again | Finished and error records are skipped. A new plan id repeats a failed run. |
+| A reply does not match the answer form | State `unparsed`. It counts as wrong. |
+| The model refuses | State `refused`. It counts as wrong and appears in its own column. |
+| The next run could pass the cap | Stop with a message that gives the settled total and the reserved total. |
+| The ledger cannot be written or read | Stop before any call. A damaged line also stops the batch. The runner never skips it. |
+| A settled cost is above its reservation | Save it and stop the batch. |
+| Two batches use one ledger at the same time | The second one finds a lock file and stops. A lock left by a crash must be removed by hand. |
+| The process stops during a paid call | The reservation stays. On restart the run gets state `interrupted` and does not run again under this plan. |
+
+## Open questions (Study 2 flow)
+
+1. The 60,000 and 2,000 token limits are first guesses. The pilot shows if they cut real runs. A cut run keeps its record and a flag.
+
+# Study 3 flow (proposed 2026-11-27)
+
+Status: approved 2026-11-27 for the free rank test only.
+
+## Visual Level
+
+```mermaid
+flowchart TD
+    A[Load the frozen questions]:::new
+    H{Does the file match its commit?}:::new
+    X[Exit and name the reason]:::bad
+    B[Take the next seed and version]:::new
+    C{Are fact values the same?}:::new
+    D[Rank every question]:::new
+    M{Are versions left?}:::new
+    W[Write all rows at once]:::new
+    R[Apply the rank rule and report]:::new
+    A --> H
+    H -- no --> X
+    H -- yes --> B --> C
+    C -- no --> X
+    C -- yes --> D --> M
+    M -- yes --> B
+    M -- no --> W --> R
+    classDef new fill:#dbeafe,stroke:#2563eb,color:#111
+    classDef bad fill:#fee2e2,stroke:#dc2626,color:#111
+```
+
+Caption: Any failed check ends the run with no output files. Blue is new and red is the failure path.
+
+## Order of work
+
+1. Commit `tasks/queries_geo.yaml` after your check. Record that commit.
+2. Write the page changes and their tests. Commit them.
+3. Freeze the rank rule, the seeds and the code in a commit.
+4. Run `geo-check` once.
+5. Report the results, including failed changes and the placebo.
+
+Before step 3 is complete, no run uses the 30 frozen questions. Tests use their own made-up questions.
+
+## One version
+
+1. Build base pages for the seed.
+2. If the version is not `base`, change the target company's pages only.
+3. Compare the set of fact values with `base`. Check that other companies' pages are unchanged. `facts-together` may repeat a warranty value on a second page. It may not add or alter a value.
+4. Build the index and rank each question.
+5. For each question, find the target's best page that holds a wanted fact. Give tied scores the middle rank of the group.
+6. If no such page shares a word with the question, record no rank, `found10` = 0 and `rr` = 0.
+
+## Failure matrix
+
+| Failure | Result | Recovery |
+|---|---|---|
+| Questions file differs from its commit | Exit before any search | Restore the file, or make a new freeze and say so in the report |
+| A version changes a fact value or a rival page | Exit, no output files | Fix the change and rerun all versions |
+| A wanted fact exists on no target page | Exit, no output files | Fix the question and freeze again |
+| Crash | No output files, because rows are written at the end | Rerun. The run is repeatable |
+| A result is surprising | No change to the frozen files | A new version gets a new id, and the report marks it as added after results |
+
+There are no retries, network calls or saved state between runs.
+
+## Open questions
+
+The code check in step 3 of "One version" compares values. It cannot prove that a new sentence adds no new meaning. You or I must read each changed sentence, and the report says who did.
+
+# Study 4 flow (proposed 2026-11-27)
+
+Status: proposed 2026-11-27. Not approved. No Study 4 code exists and no page was changed.
+
+## Visual Level
+
+```mermaid
+flowchart TD
+    V[Verify the site and send the sitemap]:::new
+    Q[Freeze questions and pairs]:::new
+    B[Record the baseline for 2 weeks]:::new
+    C[Deploy static text for treated notes]:::new
+    G{{Do treated pages show text and controls none?}}:::new
+    X[Roll back and fix the build]:::bad
+    W[Record the week]:::new
+    M{{Is it week 8?}}:::new
+    R[Apply the rule and report]:::new
+    V --> Q --> B --> C --> G
+    G -- no --> X --> C
+    G -- yes --> W --> M
+    M -- no --> W
+    M -- yes --> R
+    classDef old fill:#e5e7eb,stroke:#6b7280,color:#111
+    classDef new fill:#dbeafe,stroke:#2563eb,color:#111
+    classDef bad fill:#fee2e2,stroke:#dc2626,color:#111
+```
+
+Caption: A snapshot after the deploy proves that the two groups differ in the intended way. Blue is new and red is the failure path.
+
+## Order of work
+
+1. You approve this design, or ask for changes.
+2. You verify the site in both webmaster tools and send the sitemap.
+3. Freeze the questions and pairs in a commit.
+4. Take baseline records at the start and after 2 weeks. A page snapshot, both webmaster tools and the chosen answer engines.
+5. Design and build the portfolio change in the portfolio repo. This can run during the baseline. Do not deploy it.
+6. Deploy. Take a snapshot the same day. Treated pages must hold the note text. Control pages must have 0 body words.
+7. Record every week for 8 weeks. Answer engines only at week 4 and week 8.
+8. Apply the rule once, at week 8.
+
+## Failure matrix
+
+| Failure | Result | Recovery |
+|---|---|---|
+| A control page gets body text | The groups are not clean | Roll back that deploy and log the dates |
+| A treated page loses its text after a later deploy | The change was not active | Fix it, log the gap and report it |
+| A note is edited | A second cause exists for that pair | Log it. Keep the pair and also report without it |
+| You publish a new note | It is in neither group | Leave it out |
+| A weekly record is missed | A gap in the table | Mark it missing. Do not fill it in later |
+| An engine tool changes or stops | That stage has no result | Say so. Report the other stages |
+| No note is indexed in either group at week 8 | The rank and citation stages carry no information | Report that. Do not extend the study without a new decision written before more records |
+
+## Open questions
+
+If almost no note is indexed after the baseline, a longer baseline may be better than an early change. I propose to deploy on schedule and to report it.
+
+---
+
+# Study 5 flow (proposed 2026-11-28)
+
+## Visual Level
+
+```mermaid
+flowchart TD
+    N[Build and test the sites on the Mac] --> A{Does the free access check pass?}
+    A -- no --> X[Stop]
+    A -- yes --> B[Commit the freeze]
+    B --> C[Deploy the sites and check them again]
+    C --> D{Did the owner approve the cost cap?}
+    D -- no --> X
+    D -- yes --> E[Run the first pass]
+    E --> F{Did all control versions work?}
+    F -- no --> X
+    F -- yes --> G[Run the rest and report]
+    class N,A,E,F new
+    class X bad
+    classDef new fill:#dbeafe,stroke:#2563eb,color:#111
+    classDef bad fill:#fee2e2,stroke:#dc2626,color:#111
+```
+
+Each gate can stop the study before more spend. Blue is new, and red is a stop.
+
+## Order of work
+
+1. Build the content module, the 8 site versions, the tasks and the access check. Write tests.
+2. Run the access check on the Mac. It uses no model.
+3. Commit the code, tasks, plan and rule. This is the freeze.
+4. Deploy to the test server. Run the access check against the public hosts.
+5. Check prices. Ask the owner for the cap approval.
+6. Run the first pass, 16 runs. Read all 16 records.
+7. If every control version worked (ADR-046), run the other 64 runs.
+8. Build the report. Apply the rule once. Add an entry to `evolution.md`.
+
+## Step label for each run
+
+Apply the first line that matches.
+
+1. The answer is exact: `success`.
+2. No request for an answer page got status 200 in the server log: `opened`.
+3. No saved tool text for the run holds the fact: `read`.
+4. Otherwise: `answered`.
+
+## Failures and retries
+
+| Event | Action |
+|---|---|
+| Access check fails | Stop. No model run |
+| API error or timeout | Keep the record. Count it as failed. List it apart. Do not run it again by hand |
+| A run has no server log line at all | Mark `no_fetch`. Read the record before the report |
+| `cache_suspected` | Keep and report. Each run has its own host name |
+| Next run would pass the cap | Stop. Report the finished runs as incomplete. Apply no rule |
+| A control version fails in the first pass | Stop the study and find the cause |
+
+---
+
+# Study 5b flow (proposed 2026-11-29)
+
+## Visual Level
+
+```mermaid
+flowchart TD
+    A[Build the name aliases and leak check on the Mac] --> B{Do tests and the local check pass?}
+    B -- no --> X[Stop]
+    B -- yes --> C[Commit, then add DNS and update the server]
+    C --> D{Do new and old addresses pass?}
+    D -- no --> U[Restore the route backup and the old code]
+    D -- yes --> E{Did the owner approve the spend?}
+    E -- no --> X
+    E -- yes --> F[Run, copy the log and report]
+    class A,C,D new
+    class X,U bad
+    classDef new fill:#dbeafe,stroke:#2563eb,color:#111
+    classDef bad fill:#fee2e2,stroke:#dc2626,color:#111
+```
+
+Each gate stops the work before the next cost or risk. Blue is new, and red is a stop or undo.
+
+## Order of work
+
+1. Build the aliases, the plan and the leak check, with tests. Run the check on the Mac.
+2. Commit.
+3. Add 8 DNS records: each name and its wildcard.
+4. On the server: keep a copy of the running Study 5 code, update `/srv/geobench-s5`, restart that service only, add the 4 names to Caddy with a backup and a validate step. Check memory before and after.
+5. Check the 4 new names, the 8 Study 5 names and the old addresses.
+6. Check prices. Ask for the spend approval.
+7. Run the first pass of 8. Read all 8. Then run the other 32.
+8. Build the report. Label failed answers with versions hidden. Then join and count.
+9. Add the result to `evolution.md`.
+
+The failure and retry rules of Study 5 apply without change.
+
+---
+
+# Study 6 flow (proposed 2026-11-29)
+
+## Visual Level
+
+```mermaid
+flowchart TD
+    A[Build the visit site and check it on the Mac] --> B{Do tests pass and does the log hide secrets?}
+    B -- no --> X[Stop]
+    B -- yes --> C[Put it online with a route backup]
+    C --> D{Do new and old addresses answer?}
+    D -- no --> X
+    D -- yes --> E[Check it once with our own browser and the Claude API]
+    E --> F[Visit with each product and save the lists of that day]
+    F --> G[Build the report and read every visit]
+    class A,C,E,F,G new
+    class X bad
+    classDef new fill:#dbeafe,stroke:#2563eb,color:#111
+    classDef bad fill:#fee2e2,stroke:#dc2626,color:#111
+```
+
+The site is checked before any outside product visits it. Blue is new, and red is a stop.
+
+## Order of work
+
+1. Build the site, the log fields and the report, with tests.
+2. Check on the Mac: pages, codes, 401 notice, and that no cookie or authorization value reaches the log.
+3. Add 2 DNS records (`visit` and `*.visit`). Update the second service and the Caddy file as in the Study 5 setup, with backups and a memory check. Each step needs your approval.
+4. Rehearse with an ordinary browser and, with approval, one Claude API visit (a few cents).
+5. For each product: make a new address, run the fixed prompt, save the answer, copy the log.
+6. Download each published list that day and save its date.
+7. Build the report. Read each visit. Add results to `evolution.md`.
+
+## Failures
+
+| Event | Action |
+|---|---|
+| The server sees no request | `not observed`. The agent's answer is kept apart |
+| The agent refuses the task | Record it. Do not push or reword |
+| The product asks for a payment or a new account | Stop. Ask the owner |
+| Another visitor uses the address, with a different name or after the visit | List those requests apart, as other visitors |
+| A signature the checker cannot read | Keep the raw headers. No level 1 |
+
+---
+
+# Study 7 flow (proposed 2026-11-29)
+
+## Visual Level
+
+```mermaid
+flowchart TD
+    A[Commit the rules and expected results] --> B[Build the rules and requests]
+    B --> C[Run every rule against every request]
+    C --> D{Does a result differ from the expected table?}
+    D -- yes --> X[Keep it, find the cause and report it]
+    D -- no --> E[Check saved real visits]
+    X --> E
+    E --> F[Write the results]
+    class A,B,C,E,F new
+    class X bad
+    classDef new fill:#dbeafe,stroke:#2563eb,color:#111
+    classDef bad fill:#fee2e2,stroke:#dc2626,color:#111
+```
+
+The expected table is saved before the code runs. Blue is new, and red is a surprise to explain.
+
+## Order of work
+
+1. Commit this design with the expected table.
+2. Build the rules, the requests and the report, with tests of each check.
+3. Run the matrix. Run it twice. Both runs must match.
+4. A result that differs from the table is kept and explained. The table is not edited.
+5. Run ADR-055 on the saved visits.
+6. Write `reports/s7/` and an entry in `evolution.md`.
+
+## State kept by the site
+
+For each token: user, scope, signer key id, expiry. For one-time values: each value until its signature expires. For approvals: one use, for one action, with a short life. A restart clears all state. A real service would need shared storage, and a missing store must refuse, not allow.
+
+---
+
+# Study 8 flow (proposed 2026-11-29)
+
+## Visual Level
+
+```mermaid
+flowchart TD
+    A[Write pilot pages and test them on the Mac] --> B[Put them online and check what bots would get]
+    B --> C[Register the site with search tools]
+    C --> D{Did the pilot pass?}
+    D -- no --> X[Report and ask for a new decision]
+    D -- yes --> E[Freeze and publish 24 contests]
+    E --> F[Check at week 4 and week 8]
+    F --> G[Apply the rule once and report]
+    class A,B,C,E,F,G new
+    class X bad
+    classDef new fill:#dbeafe,stroke:#2563eb,color:#111
+    classDef bad fill:#fee2e2,stroke:#dc2626,color:#111
+```
+
+The full test starts only after the pilot passes. Blue is new, and red is the early end.
+
+## Order of work
+
+1. Build the page maker, the interceptor rule for AI bots, tests and the log fields. Run on the Mac.
+2. Download the current bot address lists (needs approval).
+3. Add 2 DNS records for `towns`, update the second service and Caddy, with backups.
+4. Check as a person and as a fake bot name: both get the normal page.
+5. Owner signs in to Search Console and Bing. Add one DNS text record. Submit the sitemap. Send IndexNow.
+6. Weekly: copy the log, refresh address lists, record visits and index status.
+7. Pilot gate (ADR-058).
+8. Freeze pages, questions, seed and rule in a commit. Publish.
+9. Week 4 and week 8: run the checks. Save each answer and date.
+10. Apply ADR-059 once. Add results to `evolution.md`.
+
+## Failures
+
+| Event | Action |
+|---|---|
+| A search engine reports a spam action | Take the pages offline and report it |
+| The home page gets Soft 404 (seen on 2026-11-30) | Keep it unchanged during the pilot. The sitemap lists every page |
+| A markdown text differs from its page | Send the normal page, log it, and fix before more checks. Note the dates |
+| A test address was pasted into a tool | Mark that contest as spoiled and leave it out |
+| A surface changes or stops | Report the missing checks. Do not replace it |
+| The server stops | Record the gap. If longer than 3 days, say so in the report |
+| An outside site copies a page | Record it. Keep the contest and say so |
+
+# Study 8 full test flow (proposed 2026-12-24)
+
+## Visual Level
+
+```mermaid
+flowchart TD
+    A[Run 8 readiness checks] --> B{Do both surfaces pass?}
+    B -- no --> X[Stop and ask for a new decision]
+    B -- yes --> C[Write contests and run contest-check]
+    C --> D{Did the check pass?}
+    D -- no --> C
+    D -- yes --> E[Freeze in a commit and deploy]
+    E --> F{Does the online check pass?}
+    F -- no --> Y[Restore the backup]
+    F -- yes --> G[Submit sitemap and send IndexNow]
+    G --> H[Look at week 4 and week 8]
+    class A,B,C,D,E,F,G,H new
+    class X,Y bad
+    classDef new fill:#dbeafe,stroke:#2563eb,color:#111
+    classDef bad fill:#fee2e2,stroke:#dc2626,color:#111
+```
+
+Nothing is told to a search engine before the online check passes. Blue is new, and red is a failure path.
+
+## Steps
+
+1. Owner approves ADR-060 to ADR-063.
+2. Readiness checks: 4 pilot questions, 2 surfaces. Record them with `stage = readiness`.
+3. Write 24 contests. Run the name searches. Run `contest-check` on the Mac.
+4. Owner reads 6 contests, picked by the seed.
+5. Commit the freeze: pages, questions, seed, surfaces and rule.
+6. With the owner's approval: back up the server, download the bot lists, deploy, restart.
+7. Run `contest-check` against the public address.
+8. Submit the sitemap and send IndexNow. Day 0 starts here.
+9. Day 28: copy the log. Read the index report and manual actions.
+10. Day 56: run 48 checks, then `contest-report`. Add the result to `evolution.md`.
+
+## Failures
+
+| Event | Action |
+|---|---|
+| A surface fails readiness | Stop. Decide before any page is written |
+| The online check fails | Restore the backup. Tell no engine |
+| A spam action appears | Take the new pages offline and report it |
+| A page is not indexed at day 56 | Its contest can still count if the other page shows. If neither shows, no decision |
+| A test address was typed into a tool | Mark the contest as spoiled and leave it out |
+| A check is missed | Keep it missing. Do not ask later and mix the dates |
