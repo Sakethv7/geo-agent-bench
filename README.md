@@ -112,7 +112,7 @@ geo-agent-bench/
 ├── plans/         one YAML file per run: agents, variants, tasks, budget
 ├── reports/       result tables per plan (aggregates only, no visitor IPs)
 ├── deploy/        Caddyfile and systemd unit for the VM
-├── FINDINGS.md    the seven findings and their limits
+├── FINDINGS.md    the findings and their limits
 ├── runs/          run and request logs (git-ignored)
 └── tests/
 ```
